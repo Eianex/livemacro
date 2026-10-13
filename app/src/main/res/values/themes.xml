@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LiveMacro" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#C8373D</item>
+        <item name="colorSecondary">#C8373D</item>
+    </style>
+
+    <style name="Theme.LiveMacro.Test" parent="Theme.LiveMacro">
+        <item name="android:windowBackground">#111116</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <style name="Theme.LiveMacro.Invisible" parent="Theme.LiveMacro">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>

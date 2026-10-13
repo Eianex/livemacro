@@ -1,0 +1,287 @@
+package com.eianex.livemacro
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.eianex.livemacro.overlay.OverlayService
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var statusDot: View
+    private lateinit var statusTitle: TextView
+    private lateinit var statusDetail: TextView
+    private lateinit var statusAction: MaterialButton
+    private lateinit var deviceText: TextView
+    private lateinit var testButton: MaterialButton
+    private lateinit var bubbleButton: MaterialButton
+    private lateinit var macroList: LinearLayout
+    private lateinit var emptyText: TextView
+    private lateinit var macrosTitle: TextView
+
+    private var probedService: IInputService? = null
+
+    private val refreshAll: () -> Unit = { render() }
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { Controls.show(this) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        val root = findViewById<View>(R.id.root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        statusDot = findViewById(R.id.statusDot)
+        statusTitle = findViewById(R.id.statusTitle)
+        statusDetail = findViewById(R.id.statusDetail)
+        statusAction = findViewById(R.id.statusAction)
+        deviceText = findViewById(R.id.deviceText)
+        testButton = findViewById(R.id.testButton)
+        bubbleButton = findViewById(R.id.bubbleButton)
+        macroList = findViewById(R.id.macroList)
+        emptyText = findViewById(R.id.emptyText)
+        macrosTitle = findViewById(R.id.macrosTitle)
+
+        statusAction.setOnClickListener { onStatusAction() }
+        testButton.setOnClickListener { startActivity(Intent(this, TestActivity::class.java)) }
+        bubbleButton.setOnClickListener { toggleBubble() }
+
+        val loop = findViewById<MaterialSwitch>(R.id.loopSwitch)
+        loop.isChecked = Prefs.loop
+        loop.setOnCheckedChangeListener { _, checked -> Prefs.loop = checked }
+
+        val speed = findViewById<MaterialButtonToggleGroup>(R.id.speedGroup)
+        speed.check(
+            when (Prefs.speed) {
+                0.5f -> R.id.speedHalf
+                2f -> R.id.speedTwo
+                else -> R.id.speedOne
+            }
+        )
+        speed.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            Prefs.speed = when (id) {
+                R.id.speedHalf -> 0.5f
+                R.id.speedTwo -> 2f
+                else -> 1f
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Backend.listeners += refreshAll
+        MacroStore.listeners += refreshAll
+        OverlayService.listeners += refreshAll
+        Backend.refresh()
+        render()
+    }
+
+    override fun onStop() {
+        Backend.listeners -= refreshAll
+        MacroStore.listeners -= refreshAll
+        OverlayService.listeners -= refreshAll
+        super.onStop()
+    }
+
+    private fun render() {
+        renderStatus()
+        renderBubbleButton()
+        renderMacros()
+    }
+
+    // ---- Status ----
+
+    private fun renderStatus() {
+        val green = 0xFF2EB872.toInt()
+        val amber = 0xFFF5A524.toInt()
+        val red = 0xFFE5484D.toInt()
+        val (color, title, detail, action) = when (Backend.status) {
+            Backend.Status.READY -> Quad(green, "Ready", "Shizuku is running and LiveMacro is connected.", null)
+            Backend.Status.CONNECTING -> Quad(amber, "Connecting…", "Starting the touch service through Shizuku.", null)
+            Backend.Status.NO_PERMISSION -> Quad(
+                amber, "Allow LiveMacro in Shizuku",
+                "Shizuku will ask once whether LiveMacro may use it.", "Allow",
+            )
+            Backend.Status.NOT_RUNNING -> Quad(
+                red, "Shizuku isn't running",
+                "Open Shizuku and tap Start. You only need to do this again after the phone restarts.",
+                "Open Shizuku",
+            )
+            Backend.Status.NOT_INSTALLED -> Quad(
+                red, "Shizuku isn't installed",
+                "LiveMacro uses Shizuku to see your touches without blocking them.", "Get Shizuku",
+            )
+            Backend.Status.FAILED -> Quad(red, "Something went wrong", Backend.error ?: "Unknown error", "Retry")
+        }
+        statusDot.backgroundTintList = ColorStateList.valueOf(color)
+        statusTitle.text = title
+        statusDetail.text = detail
+        statusAction.visibility = if (action == null) View.GONE else View.VISIBLE
+        statusAction.text = action
+
+        val svc = Backend.service
+        testButton.isEnabled = svc != null
+        if (svc == null) {
+            probedService = null
+            deviceText.text = "Available once connected"
+        } else if (probedService !== svc) {
+            probedService = svc
+            deviceText.text = "Checking…"
+            Backend.io.execute {
+                val b = runCatching { svc.probe() }.getOrNull()
+                Backend.ui {
+                    deviceText.text = when {
+                        b == null -> "Couldn't check the touchscreen"
+                        b.getBoolean("ok") -> "${b.getString("name")} · ${b.getString("path")}\nRange X ${b.getString("rangeX")}, Y ${b.getString("rangeY")}"
+                        else -> "Problem: ${b.getString("error")}"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onStatusAction() {
+        when (Backend.status) {
+            Backend.Status.NO_PERMISSION -> if (!Backend.requestPermission()) {
+                toast("Permission was denied. Allow LiveMacro in Shizuku's app list.")
+                openShizuku()
+            }
+            Backend.Status.NOT_RUNNING -> openShizuku()
+            Backend.Status.NOT_INSTALLED -> openUrl("https://shizuku.rikka.app/download/")
+            Backend.Status.FAILED -> Backend.retry()
+            else -> Unit
+        }
+    }
+
+    private fun openShizuku() {
+        val intent = Backend.shizukuLaunchIntent()
+        if (intent != null) startActivity(intent) else openUrl("https://shizuku.rikka.app/download/")
+    }
+
+    // ---- Floating controls ----
+
+    private fun renderBubbleButton() {
+        val on = OverlayService.running
+        bubbleButton.text = if (on) "Hide floating controls" else "Show floating controls"
+    }
+
+    private fun toggleBubble() {
+        if (OverlayService.running) {
+            Controls.hide(this)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            Backend.service == null
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            Controls.show(this)
+        }
+    }
+
+    // ---- Macros ----
+
+    private fun renderMacros() {
+        val macros = MacroStore.all()
+        val selected = MacroStore.selected()?.id
+        macrosTitle.text = if (macros.isEmpty()) "Macros" else "Macros (${macros.size})"
+        emptyText.visibility = if (macros.isEmpty()) View.VISIBLE else View.GONE
+        macroList.removeAllViews()
+        val accent = MaterialColors.getColor(macroList, com.google.android.material.R.attr.colorPrimary)
+        val faint = MaterialColors.getColor(macroList, com.google.android.material.R.attr.colorOutlineVariant)
+        for (m in macros) {
+            val item = layoutInflater.inflate(R.layout.item_macro, macroList, false)
+            val isSelected = m.id == selected
+            val card = item.findViewById<MaterialCardView>(R.id.card)
+            card.isChecked = isSelected
+            item.findViewById<View>(R.id.selectedDot).backgroundTintList =
+                ColorStateList.valueOf(if (isSelected) accent else faint)
+            item.findViewById<TextView>(R.id.name).text = m.name
+            item.findViewById<TextView>(R.id.meta).text =
+                if (isSelected) "${describe(m)} · plays from the bubble" else describe(m)
+            card.setOnClickListener { MacroStore.select(m.id) }
+            val menuButton = item.findViewById<ImageButton>(R.id.menu)
+            menuButton.setOnClickListener { showMenu(menuButton, m) }
+            macroList.addView(item)
+        }
+    }
+
+    private fun showMenu(anchor: View, m: MacroInfo) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, "Rename")
+            menu.add(0, 2, 1, "Delete")
+            setOnMenuItemClickListener {
+                when (it.itemId) {
+                    1 -> rename(m)
+                    2 -> confirmDelete(m)
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    private fun rename(m: MacroInfo) {
+        val input = EditText(this).apply {
+            setText(m.name)
+            setSelection(m.name.length)
+            setSingleLine()
+        }
+        val box = FrameLayout(this).apply {
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Rename")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) MacroStore.rename(m.id, name)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmDelete(m: MacroInfo) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Delete ${m.name}?")
+            .setMessage("This can't be undone.")
+            .setPositiveButton("Delete") { _, _ -> MacroStore.delete(m.id) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    private data class Quad(val color: Int, val title: String, val detail: String, val action: String?)
+}
