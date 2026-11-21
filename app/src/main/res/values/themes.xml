@@ -19,4 +19,29 @@
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:backgroundDimEnabled">false</item>
     </style>
+    <!-- The timeline editor is dark, like a video editor, so the phone preview stands out. -->
+    <style name="Theme.LiveMacro.Editor" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FF7A7E</item>
+        <item name="colorSecondary">#FF7A7E</item>
+        <item name="android:windowBackground">#0F0F14</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#0F0F14</item>
+    </style>
+
+    <style name="Widget.LiveMacro.IconButton" parent="Widget.Material3.Button.IconButton">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="iconTint">#E6FFFFFF</item>
+        <item name="iconSize">24dp</item>
+    </style>
+
+    <style name="Widget.LiveMacro.ActionButton" parent="Widget.Material3.Button.TonalButton">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">6dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:textSize">13sp</item>
+    </style>
 </resources>

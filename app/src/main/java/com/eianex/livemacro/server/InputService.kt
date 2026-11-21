@@ -114,7 +114,7 @@ class InputService : IInputService.Stub() {
         loops: Int,
         listener: IPlaybackListener?,
     ) = guard {
-        val macro = input.use { pfd -> MacroFormat.read(FileInputStream(pfd.fileDescriptor)) }
+        val macro = input.use { pfd -> MacroFormat.readAny(FileInputStream(pfd.fileDescriptor)) }
         Injector.check()
         synchronized(lock) {
             check(recorder == null) { "Stop recording first" }
@@ -152,6 +152,26 @@ class InputService : IInputService.Stub() {
             monitor?.stop()
             monitor = null
         }
+    }
+
+    override fun pauseRecording() {
+        synchronized(lock) { recorder }?.pause()
+    }
+
+    override fun resumeRecording() {
+        synchronized(lock) { recorder }?.resume()
+    }
+
+    override fun captureScreen(output: ParcelFileDescriptor) = guard {
+        output.use { pfd ->
+            val proc = ProcessBuilder("screencap", "-p").start()
+            FileOutputStream(pfd.fileDescriptor).let { out ->
+                proc.inputStream.copyTo(out)
+                out.flush()
+            }
+            proc.waitFor(10, TimeUnit.SECONDS)
+        }
+        Unit
     }
 
     private fun device(): TouchDevice = synchronized(lock) {

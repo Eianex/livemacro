@@ -12,4 +12,20 @@
     <string name="macros">Macros</string>
     <string name="empty">No macros yet. Show the floating controls, open your game, tap ● and play normally. Tap ■ when you\'re done.</string>
     <string name="options">Options</string>
+    <string name="import_label">Import</string>
+    <string name="export_all">Export all</string>
+    <string name="to_start">Go to start</string>
+    <string name="previous_gesture">Previous gesture</string>
+    <string name="next_gesture">Next gesture</string>
+    <string name="preview_play">Play preview</string>
+    <string name="add_tap">+ Tap</string>
+    <string name="add_swipe">+ Swipe</string>
+    <string name="insert_macro">Insert macro…</string>
+    <string name="end_here">Loop end here</string>
+    <string name="earlier">−0.1 s</string>
+    <string name="later">+0.1 s</string>
+    <string name="start_at_playhead">Start at playhead</string>
+    <string name="copy_at_playhead">Copy at playhead</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
 </resources>

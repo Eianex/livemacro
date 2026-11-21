@@ -38,4 +38,12 @@ interface IInputService {
     void startMonitor(ITouchListener listener) = 9;
 
     void stopMonitor() = 10;
+
+    // Pause cuts the time until resume out of the recording.
+    void pauseRecording() = 11;
+
+    void resumeRecording() = 12;
+
+    // Writes a PNG screenshot of the current screen to `output`.
+    void captureScreen(in ParcelFileDescriptor output) = 13;
 }

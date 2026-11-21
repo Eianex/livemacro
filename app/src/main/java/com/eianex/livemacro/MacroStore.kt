@@ -2,21 +2,32 @@ package com.eianex.livemacro
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.eianex.livemacro.shared.ArchiveEntry
+import com.eianex.livemacro.shared.Macro
+import com.eianex.livemacro.shared.MacroArchive
+import com.eianex.livemacro.shared.MacroDoc
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
 
+/** What the lists show about a macro, without loading it. */
 class MacroInfo(
     val id: String,
     var name: String,
     val created: Long,
-    val durationMs: Long,
-    val gestures: Int,
+    var durationMs: Long,
+    var gestures: Int,
+    /** Screen rotation while recording; editors show positions as seen in it. */
+    var rotation: Int,
 )
 
-/** Saved macros: one binary file each, plus a small JSON index with names. */
+/**
+ * Saved macros. Each macro is one self-contained `<id>.livemacro` file, exactly the format
+ * used for export and import. `index.json` only caches names and durations for the lists and
+ * is rebuilt from the files if needed.
+ */
 object MacroStore {
     private lateinit var dir: File
     private lateinit var index: File
@@ -37,38 +48,7 @@ object MacroStore {
     @Synchronized
     fun get(id: String?): MacroInfo? = items.firstOrNull { it.id == id }
 
-    fun newId(): String = UUID.randomUUID().toString()
-
-    fun file(id: String) = File(dir, "$id.lmc")
-
-    fun add(id: String, durationMs: Long, gestures: Int): MacroInfo {
-        val info: MacroInfo
-        synchronized(this) {
-            info = MacroInfo(id, nextName(), System.currentTimeMillis(), durationMs, gestures)
-            items.add(info)
-            save()
-        }
-        changed()
-        return info
-    }
-
-    fun rename(id: String, name: String) {
-        synchronized(this) {
-            get(id)?.name = name
-            save()
-        }
-        changed()
-    }
-
-    fun delete(id: String) {
-        synchronized(this) {
-            items.removeAll { it.id == id }
-            file(id).delete()
-            save()
-            if (Prefs.selectedId == id) Prefs.selectedId = all().firstOrNull()?.id
-        }
-        changed()
-    }
+    fun file(id: String) = File(dir, "$id.livemacro")
 
     /** The macro the bubble plays: the chosen one, or else the newest. */
     fun selected(): MacroInfo? = get(Prefs.selectedId) ?: all().firstOrNull()
@@ -78,31 +58,144 @@ object MacroStore {
         changed()
     }
 
+    // ---- Reading and writing ----
+
+    fun readDoc(id: String): MacroDoc {
+        val entry = file(id).inputStream().use { MacroArchive.read(it) }.firstOrNull()
+            ?: throw IllegalStateException("The macro file is empty")
+        return MacroDoc.fromEntry(entry)
+    }
+
+    /** Overwrites a macro with an edited version. */
+    fun saveDoc(id: String, doc: MacroDoc) {
+        writeFile(id, doc)
+        synchronized(this) {
+            get(id)?.let {
+                it.name = doc.name
+                it.durationMs = doc.durationUs / 1000
+                it.gestures = doc.gestures.size
+                it.rotation = doc.rotation
+            }
+            saveIndex()
+        }
+        changed()
+    }
+
+    /** Adds a macro under a new id; the name is made unique. */
+    fun addDoc(doc: MacroDoc): MacroInfo {
+        val info: MacroInfo
+        synchronized(this) {
+            val named = doc.with(name = uniqueName(doc.name.ifBlank { nextName() }))
+            val id = UUID.randomUUID().toString()
+            writeFile(id, named)
+            info = MacroInfo(id, named.name, named.created, named.durationUs / 1000, named.gestures.size, named.rotation)
+            items.add(info)
+            saveIndex()
+        }
+        changed()
+        return info
+    }
+
+    fun addRecording(macro: Macro, rotation: Int, thumbnail: ByteArray?): MacroInfo {
+        val name = synchronized(this) { nextName() }
+        return addDoc(MacroDoc.fromMacro(name, System.currentTimeMillis(), rotation, macro, thumbnail))
+    }
+
+    fun rename(id: String, name: String) = saveDoc(id, readDoc(id).with(name = name))
+
+    fun duplicate(id: String): MacroInfo {
+        val doc = readDoc(id)
+        return addDoc(doc.with(name = "${doc.name} copy", created = System.currentTimeMillis()))
+    }
+
+    fun delete(id: String) {
+        synchronized(this) {
+            items.removeAll { it.id == id }
+            file(id).delete()
+            saveIndex()
+            if (Prefs.selectedId == id) Prefs.selectedId = all().firstOrNull()?.id
+        }
+        changed()
+    }
+
+    // ---- Export / import ----
+
+    fun exportEntries(ids: List<String>): List<ArchiveEntry> = ids.mapNotNull { id ->
+        if (get(id) == null) null else file(id).inputStream().use { MacroArchive.read(it) }.firstOrNull()
+    }
+
+    /** Adds every macro from a .livemacro file. Returns the imported macros. */
+    fun import(entries: List<ArchiveEntry>): List<MacroInfo> {
+        val docs = entries.map { MacroDoc.fromEntry(it) } // Validates everything before saving anything.
+        return docs.map { addDoc(it) }
+    }
+
+    // ---- Internals ----
+
+    private fun writeFile(id: String, doc: MacroDoc) {
+        val tmp = File(dir, "$id.tmp")
+        tmp.outputStream().use { MacroArchive.write(it, listOf(doc.toEntry())) }
+        val target = file(id)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            tmp.renameTo(target)
+        }
+    }
+
     private fun nextName(): String {
         val used = items.mapNotNull { Regex("^Macro (\\d+)$").find(it.name)?.groupValues?.get(1)?.toIntOrNull() }
         return "Macro ${(used.maxOrNull() ?: 0) + 1}"
+    }
+
+    private fun uniqueName(base: String): String {
+        val names = items.map { it.name }.toSet()
+        if (base !in names) return base
+        var n = 2
+        while ("$base ($n)" in names) n++
+        return "$base ($n)"
     }
 
     private fun changed() = Backend.ui { listeners.forEach { it() } }
 
     private fun load() {
         items.clear()
-        if (!index.exists()) return
-        try {
-            val arr = JSONArray(index.readText())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val id = o.getString("id")
-                if (!file(id).exists()) continue
-                items.add(
-                    MacroInfo(id, o.getString("name"), o.getLong("created"), o.getLong("durationMs"), o.getInt("gestures"))
-                )
+        val known = HashSet<String>()
+        var repaired = false
+        if (index.exists()) {
+            try {
+                val arr = JSONArray(index.readText())
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.getString("id")
+                    val info = MacroInfo(
+                        id, o.getString("name"), o.getLong("created"), o.getLong("durationMs"), o.getInt("gestures"),
+                        o.getInt("rotation"),
+                    )
+                    if (!file(id).exists()) {
+                        repaired = true
+                        continue
+                    }
+                    items.add(info)
+                    known.add(id)
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
+        // Files the index doesn't know about (for example after a crash) are picked up again.
+        dir.listFiles { f -> f.name.endsWith(".livemacro") }?.forEach { f ->
+            val id = f.name.removeSuffix(".livemacro")
+            if (id in known) return@forEach
+            try {
+                val doc = readDoc(id)
+                items.add(MacroInfo(id, doc.name, doc.created, doc.durationUs / 1000, doc.gestures.size, doc.rotation))
+                repaired = true
+            } catch (_: Exception) {
+            }
+        }
+        if (repaired) saveIndex()
     }
 
-    private fun save() {
+    private fun saveIndex() {
         val arr = JSONArray()
         for (m in items) {
             arr.put(
@@ -112,11 +205,15 @@ object MacroStore {
                     .put("created", m.created)
                     .put("durationMs", m.durationMs)
                     .put("gestures", m.gestures)
+                    .put("rotation", m.rotation)
             )
         }
         val tmp = File(dir, "index.json.tmp")
         tmp.writeText(arr.toString())
-        tmp.renameTo(index)
+        if (!tmp.renameTo(index)) {
+            index.delete()
+            tmp.renameTo(index)
+        }
     }
 }
 

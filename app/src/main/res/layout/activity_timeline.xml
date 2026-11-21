@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F0F14"
+    android:orientation="vertical">
+
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:navigationIcon="@drawable/ic_arrow_back"
+        app:subtitleTextColor="#99FFFFFF"
+        app:titleTextColor="#FFFFFFFF" />
+
+    <com.eianex.livemacro.timeline.PhonePreviewView
+        android:id="@+id/preview"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <!-- Transport -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="16dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/toStart"
+            style="@style/Widget.LiveMacro.IconButton"
+            android:contentDescription="@string/to_start"
+            app:icon="@drawable/ic_skip_start" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/prevGesture"
+            style="@style/Widget.LiveMacro.IconButton"
+            android:contentDescription="@string/previous_gesture"
+            app:icon="@drawable/ic_prev_gesture" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/playPause"
+            style="@style/Widget.LiveMacro.IconButton"
+            android:contentDescription="@string/preview_play"
+            app:icon="@drawable/ic_play" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/nextGesture"
+            style="@style/Widget.LiveMacro.IconButton"
+            android:contentDescription="@string/next_gesture"
+            app:icon="@drawable/ic_next_gesture" />
+
+        <TextView
+            android:id="@+id/timeLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="monospace"
+            android:gravity="end"
+            android:textColor="#E6FFFFFF"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <com.eianex.livemacro.timeline.TimelineView
+        android:id="@+id/timeline"
+        android:layout_width="match_parent"
+        android:layout_height="150dp" />
+
+    <!-- What is selected, and what you can do with it -->
+    <TextView
+        android:id="@+id/selectionInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="16dp"
+        android:textColor="#CCFFFFFF"
+        android:textSize="13sp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none">
+
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="8dp">
+
+            <LinearLayout
+                android:id="@+id/actionsNone"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/addTap"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/add_tap" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/addSwipe"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/add_swipe" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/insertMacro"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/insert_macro" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/endHere"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/end_here" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/actionsSelected"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/earlier"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/earlier" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/later"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/later" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/toPlayhead"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/start_at_playhead" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/copyHere"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/copy_at_playhead" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/deleteGesture"
+                    style="@style/Widget.LiveMacro.ActionButton"
+                    android:text="@string/delete" />
+            </LinearLayout>
+        </FrameLayout>
+    </HorizontalScrollView>
+</LinearLayout>

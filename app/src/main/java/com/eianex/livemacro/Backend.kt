@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -149,8 +150,9 @@ object Backend {
     /** Uses shell rights to grant our own overlay and notification permissions silently. */
     private fun autoGrant(svc: IInputService) {
         val needsOverlay = !Settings.canDrawOverlays(app)
-        val needsNotify = app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
+        // Notifications need a permission only from Android 13.
+        val needsNotify = Build.VERSION.SDK_INT >= 33 &&
+            app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (!needsOverlay && !needsNotify) return
         io.execute {
             try {

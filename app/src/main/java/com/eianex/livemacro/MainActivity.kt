@@ -1,10 +1,12 @@
 package com.eianex.livemacro
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
@@ -16,15 +18,23 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.eianex.livemacro.overlay.OverlayService
+import com.eianex.livemacro.shared.ArchiveEntry
+import com.eianex.livemacro.shared.MacroArchive
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
     private lateinit var statusDot: View
@@ -37,10 +47,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var macroList: LinearLayout
     private lateinit var emptyText: TextView
     private lateinit var macrosTitle: TextView
+    private lateinit var exportAllButton: MaterialButton
 
     private var probedService: IInputService? = null
 
     private val refreshAll: () -> Unit = { render() }
+
+    /** Macros waiting for the user to pick where the export file goes. */
+    private var pendingExport: List<String> = emptyList()
+
+    private val exportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri != null) exportTo(uri, pendingExport)
+        }
+
+    private val importLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importFrom(uri, confirm = false)
+        }
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { Controls.show(this) }
@@ -65,10 +89,16 @@ class MainActivity : AppCompatActivity() {
         macroList = findViewById(R.id.macroList)
         emptyText = findViewById(R.id.emptyText)
         macrosTitle = findViewById(R.id.macrosTitle)
+        exportAllButton = findViewById(R.id.exportAllButton)
 
         statusAction.setOnClickListener { onStatusAction() }
         testButton.setOnClickListener { startActivity(Intent(this, TestActivity::class.java)) }
         bubbleButton.setOnClickListener { toggleBubble() }
+        findViewById<MaterialButton>(R.id.importButton).setOnClickListener { importLauncher.launch(arrayOf("*/*")) }
+        exportAllButton.setOnClickListener {
+            val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+            export(MacroStore.all().map { it.id }, "LiveMacro backup $day")
+        }
 
         val loop = findViewById<MaterialSwitch>(R.id.loopSwitch)
         loop.isChecked = Prefs.loop
@@ -90,6 +120,13 @@ class MainActivity : AppCompatActivity() {
                 else -> 1f
             }
         }
+
+        if (savedInstanceState == null) handleIncoming(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncoming(intent)
     }
 
     override fun onStart() {
@@ -195,8 +232,8 @@ class MainActivity : AppCompatActivity() {
             Controls.hide(this)
             return
         }
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            Backend.service == null
+        if (Build.VERSION.SDK_INT >= 33 && Backend.service == null &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
@@ -211,6 +248,7 @@ class MainActivity : AppCompatActivity() {
         val selected = MacroStore.selected()?.id
         macrosTitle.text = if (macros.isEmpty()) "Macros" else "Macros (${macros.size})"
         emptyText.visibility = if (macros.isEmpty()) View.VISIBLE else View.GONE
+        exportAllButton.isEnabled = macros.isNotEmpty()
         macroList.removeAllViews()
         val accent = MaterialColors.getColor(macroList, com.google.android.material.R.attr.colorPrimary)
         val faint = MaterialColors.getColor(macroList, com.google.android.material.R.attr.colorOutlineVariant)
@@ -225,6 +263,10 @@ class MainActivity : AppCompatActivity() {
             item.findViewById<TextView>(R.id.meta).text =
                 if (isSelected) "${describe(m)} · plays from the bubble" else describe(m)
             card.setOnClickListener { MacroStore.select(m.id) }
+            item.findViewById<MaterialButton>(R.id.editButton).apply {
+                visibility = if (isSelected) View.VISIBLE else View.GONE
+                setOnClickListener { openTimeline(m) }
+            }
             val menuButton = item.findViewById<ImageButton>(R.id.menu)
             menuButton.setOnClickListener { showMenu(menuButton, m) }
             macroList.addView(item)
@@ -233,12 +275,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMenu(anchor: View, m: MacroInfo) {
         PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, "Rename")
-            menu.add(0, 2, 1, "Delete")
+            menu.add(0, 6, 0, "Edit timeline")
+            menu.add(0, 3, 0, "Edit as text")
+            menu.add(0, 1, 1, "Rename")
+            menu.add(0, 7, 1, "Duplicate")
+            menu.add(0, 4, 2, "Export…")
+            menu.add(0, 5, 3, "Share…")
+            menu.add(0, 2, 4, "Delete")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     1 -> rename(m)
                     2 -> confirmDelete(m)
+                    3 -> startActivity(
+                        Intent(this@MainActivity, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_ID, m.id)
+                    )
+                    4 -> export(listOf(m.id), m.name)
+                    6 -> openTimeline(m)
+                    7 -> duplicate(m)
+                    5 -> share(m)
                 }
                 true
             }
@@ -262,7 +316,7 @@ class MainActivity : AppCompatActivity() {
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim()
-                if (name.isNotEmpty()) MacroStore.rename(m.id, name)
+                if (name.isNotEmpty()) thread { runCatching { MacroStore.rename(m.id, name) } }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -275,6 +329,116 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Delete") { _, _ -> MacroStore.delete(m.id) }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun openTimeline(m: MacroInfo) {
+        startActivity(Intent(this, TimelineActivity::class.java).putExtra(TimelineActivity.EXTRA_ID, m.id))
+    }
+
+    private fun duplicate(m: MacroInfo) {
+        thread {
+            val result = runCatching { MacroStore.duplicate(m.id) }
+            runOnUiThread {
+                result.onSuccess { toast("Created ${it.name}") }.onFailure { toast("Couldn't duplicate: ${it.message}") }
+            }
+        }
+    }
+
+    // ---- Export / import ----
+
+    private fun fileName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim() + ".livemacro"
+
+    private fun export(ids: List<String>, name: String) {
+        pendingExport = ids
+        exportLauncher.launch(fileName(name))
+    }
+
+    private fun exportTo(uri: Uri, ids: List<String>) {
+        thread {
+            val result = runCatching {
+                val entries = MacroStore.exportEntries(ids)
+                contentResolver.openOutputStream(uri, "wt")!!.use { MacroArchive.write(it, entries) }
+                entries.size
+            }
+            runOnUiThread {
+                result.onSuccess { n -> toast(if (n == 1) "Exported" else "Exported $n macros") }
+                    .onFailure { toast("Export failed: ${it.message}") }
+            }
+        }
+    }
+
+    private fun share(m: MacroInfo) {
+        thread {
+            val result = runCatching {
+                val dir = File(cacheDir, "export").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+                val file = File(dir, fileName(m.name))
+                file.outputStream().use { MacroArchive.write(it, MacroStore.exportEntries(listOf(m.id))) }
+                FileProvider.getUriForFile(this, "$packageName.files", file)
+            }
+            runOnUiThread {
+                result.onSuccess { uri ->
+                    val send = Intent(Intent.ACTION_SEND)
+                        .setType("application/octet-stream")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    send.clipData = ClipData.newRawUri(m.name, uri)
+                    startActivity(Intent.createChooser(send, "Share ${m.name}"))
+                }.onFailure { toast("Couldn't share: ${it.message}") }
+            }
+        }
+    }
+
+    /** A .livemacro file opened from a file manager or shared from another app. */
+    private fun handleIncoming(intent: Intent?) {
+        val uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        } ?: return
+        setIntent(Intent(this, MainActivity::class.java))
+        importFrom(uri, confirm = true)
+    }
+
+    private fun importFrom(uri: Uri, confirm: Boolean) {
+        thread {
+            val entries = runCatching {
+                contentResolver.openInputStream(uri)!!.use { MacroArchive.read(it) }
+            }
+            runOnUiThread {
+                entries.onSuccess { list ->
+                    when {
+                        list.isEmpty() -> toast("This file has no macros")
+                        confirm -> {
+                            val what = if (list.size == 1) list[0].name else "${list.size} macros"
+                            MaterialAlertDialogBuilder(this)
+                                .setTitle("Import $what?")
+                                .setPositiveButton("Import") { _, _ -> addImported(list) }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        }
+                        else -> addImported(list)
+                    }
+                }.onFailure { toast("Couldn't import: ${it.message}") }
+            }
+        }
+    }
+
+    private fun addImported(entries: List<ArchiveEntry>) {
+        thread {
+            val result = runCatching { MacroStore.import(entries) }
+            runOnUiThread {
+                result.onSuccess { added ->
+                    if (added.size == 1) MacroStore.select(added[0].id)
+                    toast(if (added.size == 1) "Imported ${added[0].name}" else "Imported ${added.size} macros")
+                }.onFailure { toast("Couldn't import: ${it.message}") }
+            }
+        }
     }
 
     private fun openUrl(url: String) {

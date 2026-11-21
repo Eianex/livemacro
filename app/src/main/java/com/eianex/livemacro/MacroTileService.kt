@@ -1,5 +1,6 @@
 package com.eianex.livemacro
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Intent
@@ -23,6 +24,7 @@ class MacroTileService : TileService() {
         OverlayService.listeners -= listener
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated") // The old call only runs below Android 14.
     override fun onClick() {
         if (OverlayService.running) {
             Controls.hide(this)

@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "com.eianex.livemacro"
-        minSdk = 30
+        minSdk = 29
         targetSdk = 35
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"

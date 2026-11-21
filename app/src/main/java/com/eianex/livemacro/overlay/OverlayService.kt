@@ -45,8 +45,11 @@ import com.eianex.livemacro.MainActivity
 import com.eianex.livemacro.Prefs
 import com.eianex.livemacro.R
 import com.eianex.livemacro.ScreenInfo
+import com.eianex.livemacro.Thumbnails
 import com.eianex.livemacro.describe
 import com.eianex.livemacro.shared.Geometry
+import com.eianex.livemacro.shared.MacroFormat
+import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.max
 import kotlin.math.min
@@ -72,10 +75,18 @@ class OverlayService : Service() {
         private const val DIM = 0x99FFFFFF.toInt()
         private const val RED = 0xFFFF5A5F.toInt()
         private const val GREEN = 0xFF4CD787.toInt()
+        private const val AMBER = 0xFFFFB020.toInt()
+
+        /** Lets the bubble sit next to a camera cutout; "always" exists from Android 11. */
+        private val CUTOUT_MODE = if (Build.VERSION.SDK_INT >= 30) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         private const val SURFACE = 0xEB1C1C22.toInt()
     }
 
-    private enum class Mode { IDLE, RECORDING, SAVING, PLAYING }
+    private enum class Mode { IDLE, RECORDING, PAUSED, SAVING, PLAYING }
 
     private lateinit var wm: WindowManager
     private lateinit var bubble: BubbleLayout
@@ -90,6 +101,12 @@ class OverlayService : Service() {
     private var mode = Mode.IDLE
     private var modeSince = 0L
     private var loopIndex = 0
+    private var recordRotation = 0
+    private var recordedMs = 0L // Recording time before the current stretch (pauses excluded).
+    private var recordingSince = 0L
+
+    @Volatile
+    private var pendingThumbnail: ByteArray? = null
     private var playbackGeneration = 0
     private var dragStartX = 0
     private var dragStartY = 0
@@ -101,7 +118,7 @@ class OverlayService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             updateLabel()
-            if (mode == Mode.RECORDING || mode == Mode.PLAYING) handler.postDelayed(this, 250)
+            if (mode == Mode.RECORDING || mode == Mode.PAUSED || mode == Mode.PLAYING) handler.postDelayed(this, 250)
         }
     }
 
@@ -134,7 +151,7 @@ class OverlayService : Service() {
         handler.removeCallbacksAndMessages(null)
         val svc = Backend.service
         if (svc != null) {
-            if (mode == Mode.RECORDING) Backend.io.execute { runCatching { svc.cancelRecording() } }
+            if (mode == Mode.RECORDING || mode == Mode.PAUSED) Backend.io.execute { runCatching { svc.cancelRecording() } }
             if (mode == Mode.PLAYING) Backend.io.execute { runCatching { svc.stopPlayback() } }
         }
         closePanel()
@@ -152,7 +169,7 @@ class OverlayService : Service() {
         handler.postDelayed({
             clamp()
             applyLayout()
-            if (mode == Mode.RECORDING) pushExcludeRect()
+            if (mode == Mode.RECORDING || mode == Mode.PAUSED) pushExcludeRect()
         }, 300)
     }
 
@@ -205,7 +222,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            layoutInDisplayCutoutMode = CUTOUT_MODE
             x = Prefs.bubbleX.takeIf { it >= 0 } ?: 0
             y = Prefs.bubbleY.takeIf { it >= 0 } ?: (screen.height / 3)
         }
@@ -264,7 +281,7 @@ class OverlayService : Service() {
             doOnEnd {
                 Prefs.bubbleX = params.x
                 Prefs.bubbleY = params.y
-                if (mode == Mode.RECORDING) pushExcludeRect()
+                if (mode == Mode.RECORDING || mode == Mode.PAUSED) pushExcludeRect()
             }
             start()
         }
@@ -294,7 +311,7 @@ class OverlayService : Service() {
     private fun onRecordTap() {
         when (mode) {
             Mode.IDLE -> startRecording()
-            Mode.RECORDING -> stopRecording()
+            Mode.RECORDING, Mode.PAUSED -> stopRecording()
             else -> Unit
         }
     }
@@ -303,6 +320,10 @@ class OverlayService : Service() {
         val svc = requireService() ?: return
         closePanel()
         val r = excludeRect()
+        recordRotation = ScreenInfo.current(this).rotation
+        recordedMs = 0
+        recordingSince = SystemClock.elapsedRealtime()
+        pendingThumbnail = null
         setMode(Mode.RECORDING)
         Backend.io.execute {
             try {
@@ -313,8 +334,25 @@ class OverlayService : Service() {
                     toast("Can't record: ${e.message}")
                     setMode(Mode.IDLE)
                 }
+                return@execute
             }
+            // A picture of the game for the editor's phone preview.
+            pendingThumbnail = Thumbnails.capture(svc, cacheDir)
         }
+    }
+
+    private fun pauseRecording() {
+        val svc = Backend.service ?: return
+        recordedMs += SystemClock.elapsedRealtime() - recordingSince
+        setMode(Mode.PAUSED)
+        Backend.io.execute { runCatching { svc.pauseRecording() } }
+    }
+
+    private fun resumeRecording() {
+        val svc = Backend.service ?: return
+        recordingSince = SystemClock.elapsedRealtime()
+        setMode(Mode.RECORDING)
+        Backend.io.execute { runCatching { svc.resumeRecording() } }
     }
 
     private fun stopRecording() {
@@ -325,43 +363,45 @@ class OverlayService : Service() {
         }
         setMode(Mode.SAVING)
         Backend.io.execute {
-            val id = MacroStore.newId()
-            val file = MacroStore.file(id)
+            val tmp = File(cacheDir, "recording.lmc")
             try {
-                val result = ParcelFileDescriptor.open(
-                    file,
+                ParcelFileDescriptor.open(
+                    tmp,
                     ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or
                         ParcelFileDescriptor.MODE_TRUNCATE,
                 ).use { svc.stopRecording(it) }
-                val gestures = result.getInt("gestures")
-                val durationMs = result.getLong("durationUs") / 1000
+                val macro = tmp.inputStream().use { MacroFormat.read(it) }
+                val info = if (macro.gestures == 0) null else MacroStore.addRecording(macro, recordRotation, pendingThumbnail)
                 Backend.ui {
-                    if (gestures == 0) {
-                        file.delete()
+                    if (info == null) {
                         toast("Nothing was recorded")
                     } else {
-                        val info = MacroStore.add(id, durationMs, gestures)
-                        MacroStore.select(id)
+                        MacroStore.select(info.id)
                         toast("Saved ${info.name} · ${describe(info)}")
                     }
                     setMode(Mode.IDLE)
                 }
             } catch (e: Exception) {
-                file.delete()
                 Backend.ui {
                     toast("Recording failed: ${e.message}")
                     setMode(Mode.IDLE)
                 }
+            } finally {
+                tmp.delete()
+                pendingThumbnail = null
             }
         }
     }
 
     // ---- Playback ----
 
+    /** The middle button: play/stop when idle or playing, pause/resume while recording. */
     private fun onPlayTap() {
         when (mode) {
             Mode.IDLE -> startPlayback()
             Mode.PLAYING -> stopPlayback()
+            Mode.RECORDING -> pauseRecording()
+            Mode.PAUSED -> resumeRecording()
             else -> Unit
         }
     }
@@ -463,9 +503,18 @@ class OverlayService : Service() {
             Mode.RECORDING -> {
                 recBtn.setImageResource(R.drawable.ic_stop_red)
                 recBtn.alpha = 1f
-                playBtn.alpha = 0.25f
+                playBtn.setImageResource(R.drawable.ic_pause)
+                playBtn.alpha = 1f
                 moreBtn.alpha = 0.25f
                 bubble.background = bubbleBackground(RED)
+            }
+            Mode.PAUSED -> {
+                recBtn.setImageResource(R.drawable.ic_stop_red)
+                recBtn.alpha = 1f
+                playBtn.setImageResource(R.drawable.ic_resume)
+                playBtn.alpha = 1f
+                moreBtn.alpha = 0.25f
+                bubble.background = bubbleBackground(AMBER)
             }
             Mode.SAVING -> {
                 recBtn.alpha = 0.5f
@@ -489,7 +538,13 @@ class OverlayService : Service() {
         when (mode) {
             Mode.RECORDING -> {
                 label.setTextColor(RED)
-                label.text = clock
+                val ms = recordedMs + SystemClock.elapsedRealtime() - recordingSince
+                label.text = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
+            }
+            Mode.PAUSED -> {
+                label.setTextColor(AMBER)
+                // Blink, so a paused recording is hard to miss.
+                label.text = if (SystemClock.elapsedRealtime() / 500 % 2 == 0L) "paused" else ""
             }
             Mode.PLAYING -> {
                 label.setTextColor(GREEN)
@@ -605,7 +660,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            layoutInDisplayCutoutMode = CUTOUT_MODE
             x = (if (onLeft) params.x + bw + dp(8) else params.x - width - dp(8)).coerceAtLeast(0)
             y = params.y.coerceIn(0, max(0, s.height - h))
             windowAnimations = android.R.style.Animation_Dialog
@@ -748,7 +803,8 @@ class OverlayService : Service() {
 
     private fun buildNotification(): Notification {
         val text = when (mode) {
-            Mode.RECORDING -> "Recording. Tap ■ on the bubble to save."
+            Mode.RECORDING -> "Recording. ❚❚ pauses, ■ saves."
+            Mode.PAUSED -> "Recording paused. ▶ continues, ■ saves."
             Mode.PLAYING -> "Playing ${MacroStore.selected()?.name ?: "macro"}"
             else -> "Floating controls are on"
         }
