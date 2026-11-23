@@ -19,6 +19,7 @@ class TouchDevice(
         private val ADD = Regex("add device \\d+:\\s*(\\S+)")
         private val NAME = Regex("name:\\s*\"(.*)\"")
         private val RANGE = Regex("min (-?\\d+), max (-?\\d+)")
+        private val WORD_BREAK = Regex("[^A-Z0-9_]+")
 
         private class Candidate(val path: String) {
             var name = ""
@@ -37,14 +38,38 @@ class TouchDevice(
             }
         }
 
-        /** Asks `getevent -pl` (available to the shell user) which device is the touchscreen. */
-        fun find(): TouchDevice {
+        /** What `getevent -pl` (available to the shell user) says about every input device. */
+        private fun describeDevices(): String {
             val proc = ProcessBuilder("getevent", "-pl").redirectErrorStream(true).start()
-            val text = try {
+            return try {
                 proc.inputStream.bufferedReader().readText()
             } finally {
                 if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroy()
             }
+        }
+
+        /** Paths of the input devices that have the given key, like "KEY_VOLUMEUP". */
+        fun withKey(key: String): List<String> = withKey(describeDevices(), key)
+
+        /** Same, from `getevent -pl` output. */
+        fun withKey(description: String, key: String): List<String> {
+            val out = ArrayList<String>()
+            var path: String? = null
+            for (line in description.lineSequence()) {
+                val add = ADD.find(line)
+                if (add != null) {
+                    path = add.groupValues[1]
+                    continue
+                }
+                val p = path ?: continue
+                if (p !in out && line.split(WORD_BREAK).contains(key)) out.add(p)
+            }
+            return out
+        }
+
+        /** Which device is the touchscreen, and its coordinate range. */
+        fun find(): TouchDevice {
+            val text = describeDevices()
 
             val all = ArrayList<Candidate>()
             var cur: Candidate? = null

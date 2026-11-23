@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import com.eianex.livemacro.IInputService
 import com.eianex.livemacro.IPlaybackListener
+import com.eianex.livemacro.IScreenListener
 import com.eianex.livemacro.ITouchListener
 import com.eianex.livemacro.shared.MacroFormat
 import java.io.FileInputStream
@@ -23,6 +24,7 @@ class InputService : IInputService.Stub() {
     private var recordReader: EvdevReader? = null
     private var player: Player? = null
     private var monitor: EvdevReader? = null
+    private val screenOff = ScreenOffController()
 
     @Volatile
     private var exclude: FloatArray? = null
@@ -33,6 +35,8 @@ class InputService : IInputService.Stub() {
             monitor?.stop()
             player?.stop()
         }
+        // Never leave the panel dark when the service goes away.
+        if (screenOff.isActive) screenOff.disable("service stopped")
         exitProcess(0)
     }
 
@@ -172,6 +176,19 @@ class InputService : IInputService.Stub() {
             proc.waitFor(10, TimeUnit.SECONDS)
         }
         Unit
+    }
+
+    override fun setScreenOff(off: Boolean, listener: IScreenListener?): Boolean = guard {
+        if (off) {
+            screenOff.enable(listener)
+        } else {
+            screenOff.disable("app")
+            true
+        }
+    }
+
+    override fun forgetScreenOff() {
+        screenOff.disable("sleep", restore = false)
     }
 
     private fun device(): TouchDevice = synchronized(lock) {

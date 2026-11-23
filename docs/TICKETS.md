@@ -96,6 +96,23 @@ for a name and keeps editing the copy. Leaving with unsaved changes asks first. 
 combinations with more than 16 fingers at once and selects the gesture at fault.
 Files: `timeline/EditorModel.kt`, `TimelineActivity.kt`.
 
+## Screen-off mode
+
+### LM-46 · Screen-off mode: Done
+Switch the display panel off while the phone stays awake and unlocked, so macros run with zero
+light ("server mode"). Same technique as scrcpy's "turn screen off" (`SurfaceControl
+.setDisplayPowerMode`, `DisplayControl` on Android 14+, `requestDisplayPower` as a fallback),
+from the Shizuku service.
+- Bubble menu: **Turn screen off**, and **Screen while playing: On/Off** (automatic while a
+  macro plays).
+- **Volume Up twice** lights the panel again: the volume-key devices are read directly from the
+  kernel, which works with the panel off.
+- The bubble window keeps the phone awake meanwhile; a watchdog switches the panel off again
+  if the phone turns it back on (rotation).
+- Power button: the phone sleeps normally and screen-off mode ends quietly; Android brings the
+  panel back on wake. Hiding the controls or the service stopping also restores the panel.
+Files: `server/DisplayPower.kt`, `server/ScreenOff.kt`, `overlay/OverlayService.kt`.
+
 ## Next
 
 ### LM-40 · Record into the timeline: Next

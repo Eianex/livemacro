@@ -3,6 +3,7 @@ package com.eianex.livemacro;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import com.eianex.livemacro.IPlaybackListener;
+import com.eianex.livemacro.IScreenListener;
 import com.eianex.livemacro.ITouchListener;
 
 // Runs inside the Shizuku user service process (shell privileges).
@@ -46,4 +47,13 @@ interface IInputService {
 
     // Writes a PNG screenshot of the current screen to `output`.
     void captureScreen(in ParcelFileDescriptor output) = 13;
+
+    // Screen-off mode: the display panel goes dark while the phone stays awake and apps keep
+    // running. Volume Up twice lights it again and calls the listener. Returns whether the
+    // volume keys can be watched on this phone. Turning off throws if the phone can't do it.
+    boolean setScreenOff(boolean off, IScreenListener listener) = 14;
+
+    // Leaves screen-off mode without touching the panel: the phone went to sleep normally
+    // (power button) and Android itself turns the panel on again when it wakes.
+    void forgetScreenOff() = 15;
 }

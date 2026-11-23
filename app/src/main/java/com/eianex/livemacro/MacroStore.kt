@@ -236,6 +236,11 @@ object Prefs {
         get() = sp.getFloat("speed", 1f)
         set(v) = sp.edit().putFloat("speed", v).apply()
 
+    /** Turn the screen off automatically while a macro plays (and back on when it ends). */
+    var screenOffWhilePlaying: Boolean
+        get() = sp.getBoolean("screenOffWhilePlaying", false)
+        set(v) = sp.edit().putBoolean("screenOffWhilePlaying", v).apply()
+
     var bubbleX: Int
         get() = sp.getInt("bubbleX", -1)
         set(v) = sp.edit().putInt("bubbleX", v).apply()

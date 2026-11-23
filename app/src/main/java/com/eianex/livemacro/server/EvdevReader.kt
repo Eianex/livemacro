@@ -8,11 +8,10 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 
 /**
- * Reads the touchscreen's kernel event stream without grabbing it, so every touch still
- * reaches Android and the game as usual. Each finished report becomes one [Frame] with
- * absolute kernel timestamps and natural-orientation fractions.
+ * Reads raw events from one kernel input device without grabbing it, so the events still
+ * reach Android as usual. [onEvent] gets (time in µs, type, code, value) on a background thread.
  */
-class EvdevReader(private val device: TouchDevice, private val sink: (Frame) -> Unit) {
+class EvdevStream(private val path: String, private val onEvent: (Long, Int, Int, Int) -> Unit) {
     @Volatile
     private var running = false
     private var channel: FileChannel? = null
@@ -20,13 +19,13 @@ class EvdevReader(private val device: TouchDevice, private val sink: (Frame) -> 
 
     fun start() {
         val ch = try {
-            FileInputStream(device.path).channel
+            FileInputStream(path).channel
         } catch (e: Exception) {
-            throw IllegalStateException("Cannot read ${device.path}: ${e.message}")
+            throw IllegalStateException("Cannot read $path: ${e.message}")
         }
         channel = ch
         running = true
-        thread = Thread({ loop(ch) }, "evdev-reader").also {
+        thread = Thread({ loop(ch) }, "evdev:$path").also {
             it.isDaemon = true
             it.start()
         }
@@ -45,7 +44,6 @@ class EvdevReader(private val device: TouchDevice, private val sink: (Frame) -> 
         // struct input_event: timeval (2 longs) + u16 type + u16 code + s32 value.
         val eventSize = if (Process.is64Bit()) 24 else 16
         val buf = ByteBuffer.allocateDirect(eventSize * 128).order(ByteOrder.nativeOrder())
-        val state = MultiTouchState(device)
         try {
             while (running) {
                 buf.clear()
@@ -64,8 +62,7 @@ class EvdevReader(private val device: TouchDevice, private val sink: (Frame) -> 
                     val type = buf.short.toInt() and 0xffff
                     val code = buf.short.toInt() and 0xffff
                     val value = buf.int
-                    val frame = state.onEvent(sec * 1_000_000L + usec, type, code, value)
-                    if (frame != null && running) sink(frame)
+                    if (running) onEvent(sec * 1_000_000L + usec, type, code, value)
                 }
             }
         } catch (_: Exception) {
@@ -77,6 +74,22 @@ class EvdevReader(private val device: TouchDevice, private val sink: (Frame) -> 
             }
         }
     }
+}
+
+/**
+ * Reads the touchscreen's kernel event stream without grabbing it, so every touch still
+ * reaches Android and the game as usual. Each finished report becomes one [Frame] with
+ * absolute kernel timestamps and natural-orientation fractions.
+ */
+class EvdevReader(device: TouchDevice, sink: (Frame) -> Unit) {
+    private val state = MultiTouchState(device)
+    private val stream = EvdevStream(device.path) { t, type, code, value ->
+        state.onEvent(t, type, code, value)?.let(sink)
+    }
+
+    fun start() = stream.start()
+
+    fun stop() = stream.stop()
 }
 
 /** Linux multi-touch protocol B: slots, tracking ids, positions, SYN_REPORT. */

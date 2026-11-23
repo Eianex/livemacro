@@ -6,7 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -36,9 +39,11 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.animation.doOnEnd
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.eianex.livemacro.Backend
 import com.eianex.livemacro.IInputService
 import com.eianex.livemacro.IPlaybackListener
+import com.eianex.livemacro.IScreenListener
 import com.eianex.livemacro.MacroInfo
 import com.eianex.livemacro.MacroStore
 import com.eianex.livemacro.MainActivity
@@ -107,6 +112,27 @@ class OverlayService : Service() {
 
     @Volatile
     private var pendingThumbnail: ByteArray? = null
+
+    /** Screen-off mode: the panel is dark while everything keeps running. */
+    private var screenIsOff = false
+
+    /** Screen-off was switched on by playback starting, so playback ending lights it again. */
+    private var screenOffByPlayback = false
+
+    private val screenListener = object : IScreenListener.Stub() {
+        override fun onScreenOn(reason: String?) = Backend.ui { onScreenRestored() }
+    }
+
+    /** Pressing the power button really sleeps the phone: leave screen-off mode then. */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_SCREEN_OFF || !screenIsOff) return
+            // Android handles the panel from here; only leave screen-off mode.
+            val svc = Backend.service
+            onScreenRestored()
+            if (svc != null) Backend.io.execute { runCatching { svc.forgetScreenOff() } }
+        }
+    }
     private var playbackGeneration = 0
     private var dragStartX = 0
     private var dragStartY = 0
@@ -138,6 +164,9 @@ class OverlayService : Service() {
         }
         running = true
         Backend.listeners += backendListener
+        ContextCompat.registerReceiver(
+            this, screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         listeners.forEach { it() }
     }
 
@@ -148,6 +177,8 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         Backend.listeners -= backendListener
+        runCatching { unregisterReceiver(screenReceiver) }
+        turnScreenOn()
         handler.removeCallbacksAndMessages(null)
         val svc = Backend.service
         if (svc != null) {
@@ -431,10 +462,12 @@ class OverlayService : Service() {
                 if (generation != playbackGeneration) return@ui
                 if (error != null) toast("Playback stopped: $error")
                 if (mode == Mode.PLAYING) setMode(Mode.IDLE)
+                if (screenOffByPlayback) turnScreenOn()
             }
         }
         loopIndex = 0
         setMode(Mode.PLAYING)
+        if (Prefs.screenOffWhilePlaying) turnScreenOff(byPlayback = true)
         Backend.io.execute {
             try {
                 ParcelFileDescriptor.open(MacroStore.file(macro.id), ParcelFileDescriptor.MODE_READ_ONLY).use {
@@ -454,6 +487,62 @@ class OverlayService : Service() {
         playbackGeneration++
         setMode(Mode.IDLE)
         if (svc != null) Backend.io.execute { runCatching { svc.stopPlayback() } }
+        if (screenOffByPlayback) turnScreenOn()
+    }
+
+    // ---- Screen-off mode ----
+
+    private fun turnScreenOff(byPlayback: Boolean = false) {
+        val svc = requireService() ?: return
+        if (screenIsOff) return
+        closePanel()
+        screenIsOff = true
+        screenOffByPlayback = byPlayback
+        // Android must not go to sleep by itself (it would lock the phone and pause the game).
+        setKeepScreenOn(true)
+        updateNotification()
+        if (!byPlayback) toast("Screen going dark. Press Volume Up twice to light it again.")
+        handler.postDelayed({
+            if (!screenIsOff) return@postDelayed
+            Backend.io.execute {
+                try {
+                    svc.setScreenOff(true, screenListener)
+                } catch (e: Exception) {
+                    Backend.ui {
+                        screenIsOff = false
+                        screenOffByPlayback = false
+                        setKeepScreenOn(false)
+                        updateNotification()
+                        toast("Can't turn the screen off: ${e.message}")
+                    }
+                }
+            }
+        }, if (byPlayback) 600L else 1800L)
+    }
+
+    private fun turnScreenOn() {
+        if (!screenIsOff) return
+        val svc = Backend.service
+        onScreenRestored()
+        if (svc != null) Backend.io.execute { runCatching { svc.setScreenOff(false, null) } }
+    }
+
+    private fun onScreenRestored() {
+        if (!screenIsOff) return
+        screenIsOff = false
+        screenOffByPlayback = false
+        setKeepScreenOn(false)
+        updateNotification()
+    }
+
+    private fun setKeepScreenOn(on: Boolean) {
+        if (!::params.isInitialized) return
+        params.flags = if (on) {
+            params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        } else {
+            params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+        }
+        applyLayout()
     }
 
     // ---- State ----
@@ -471,6 +560,10 @@ class OverlayService : Service() {
     }
 
     private fun onBackendChanged() {
+        if (Backend.service == null && screenIsOff) {
+            // The service is gone; the power button brings the panel back.
+            onScreenRestored()
+        }
         if (Backend.service == null && mode != Mode.IDLE) {
             toast("Shizuku stopped")
             setMode(Mode.IDLE)
@@ -484,7 +577,7 @@ class OverlayService : Service() {
         modeSince = SystemClock.elapsedRealtime()
         render()
         handler.removeCallbacks(ticker)
-        if (m == Mode.RECORDING || m == Mode.PLAYING) handler.post(ticker)
+        if (m == Mode.RECORDING || m == Mode.PAUSED || m == Mode.PLAYING) handler.post(ticker)
         updateNotification()
     }
 
@@ -591,14 +684,6 @@ class OverlayService : Service() {
                 setStroke(dp(1), 0x26FFFFFF)
             }
             elevation = dp(8).toFloat()
-            setOnTouchListener { _, e ->
-                if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                    closePanel()
-                    true
-                } else {
-                    false
-                }
-            }
         }
 
         root.addView(sectionTitle("Macros"))
@@ -627,6 +712,14 @@ class OverlayService : Service() {
             Prefs.speed = it
             updateLabel()
         }))
+        root.addView(optionRow("Screen while playing", segmented(listOf("On" to false, "Off" to true), Prefs.screenOffWhilePlaying) {
+            Prefs.screenOffWhilePlaying = it
+        }))
+        root.addView(wideButton("Turn screen off") { turnScreenOff() })
+        root.addView(text("Volume Up twice lights it again.", 12f, DIM).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        })
         root.addView(divider())
 
         val actions = LinearLayout(this).apply {
@@ -647,12 +740,30 @@ class OverlayService : Service() {
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(s.height, View.MeasureSpec.AT_MOST),
         )
-        val h = root.measuredHeight
+        // In landscape the menu can be taller than the screen: then it scrolls.
+        val h = min(root.measuredHeight, s.height - dp(16))
+        val container = ScrollView(this).apply {
+            background = root.background
+            elevation = root.elevation
+            clipToOutline = true
+            isVerticalScrollBarEnabled = false
+            setOnTouchListener { _, e ->
+                if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    closePanel()
+                    true
+                } else {
+                    false
+                }
+            }
+            addView(root)
+        }
+        root.background = null
+        root.elevation = 0f
         val bw = bubbleWidth()
         val onLeft = params.x + bw / 2 < s.width / 2
         val lp = WindowManager.LayoutParams(
             width,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            h,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
@@ -666,8 +777,8 @@ class OverlayService : Service() {
             windowAnimations = android.R.style.Animation_Dialog
         }
         try {
-            wm.addView(root, lp)
-            panel = root
+            wm.addView(container, lp)
+            panel = container
         } catch (e: Exception) {
             toast("Couldn't open the menu: ${e.message}")
         }
@@ -771,6 +882,21 @@ class OverlayService : Service() {
         }
     }
 
+    private fun wideButton(s: String, onClick: () -> Unit) = text(s, 14f, WHITE).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setPadding(dp(12), dp(11), dp(12), dp(11))
+        val shape = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(0x2EFFFFFF)
+        }
+        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, shape)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        }
+        setOnClickListener { onClick() }
+    }
+
     private fun textButton(s: String, onClick: () -> Unit) = text(s, 14f, RED).apply {
         typeface = Typeface.DEFAULT_BOLD
         setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -802,12 +928,21 @@ class OverlayService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val text = when (mode) {
+        val text = when {
+            screenIsOff -> "Screen is off. Press Volume Up twice to light it again."
+            else -> modeText()
+        }
+        return buildNotification(text)
+    }
+
+    private fun modeText(): String = when (mode) {
             Mode.RECORDING -> "Recording. ❚❚ pauses, ■ saves."
             Mode.PAUSED -> "Recording paused. ▶ continues, ■ saves."
             Mode.PLAYING -> "Playing ${MacroStore.selected()?.name ?: "macro"}"
             else -> "Floating controls are on"
         }
+
+    private fun buildNotification(text: String): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )

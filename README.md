@@ -68,6 +68,24 @@ to the nearest edge. Rename and delete macros in the app.
 Timing is kept exactly, including pauses between gestures and the pause before you tapped ■,
 so loops keep the rhythm you recorded.
 
+## Screen-off mode
+
+Let a macro run for hours with the screen completely dark, like a server:
+
+- Bubble **⋯** → **Turn screen off**. After a moment the display panel switches off entirely:
+  no backlight, no glow. The phone stays awake and unlocked, and Shizuku, LiveMacro, the game
+  and the macro all keep running.
+- **Press Volume Up twice quickly** to light it again. (The presses also change the volume, as
+  usual.)
+- **Screen while playing: Off** in the same menu turns the screen off automatically whenever a
+  macro starts playing, and back on when it ends or you stop it.
+- Safety net: if anything goes wrong, press the **power button** twice. The phone sleeps and
+  wakes normally, which always brings the screen back.
+
+While the screen is off LiveMacro keeps the phone from sleeping on its own (that would lock it
+and pause the game). Lock the screen rotation: some phones light the panel again when they
+rotate (LiveMacro switches it off again within a few seconds).
+
 ## Timeline editor
 
 Tap a macro in the app to select it, then **Edit**. It works like a video editor:
