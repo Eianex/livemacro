@@ -9,6 +9,7 @@ No root · No PC after setup · Multi-touch · Exact timing · Timeline editor �
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![Root not required](https://img.shields.io/badge/root-not%20required-blue)
 ![Powered by Shizuku](https://img.shields.io/badge/powered%20by-Shizuku-7E57C2)
+[![Latest release](https://img.shields.io/github/v/release/Eianex/livemacro)](https://github.com/Eianex/livemacro/releases/latest)
 ![Kotlin](https://img.shields.io/badge/Kotlin-100%25-7F52FF?logo=kotlin&logoColor=white)
 
 </div>
@@ -168,11 +169,11 @@ another Shizuku-compatible module) so that LiveMacro can find it.
 
 ## Getting the APK
 
-Every push to `main` builds the APK with GitHub Actions:
+**[Download the latest APK from Releases](https://github.com/Eianex/livemacro/releases/latest)**,
+open it on the phone and allow installing from your browser or file manager when Android asks.
 
-1. Open the repo's **Actions** tab, then the latest green **Build APK** run.
-2. Download the **LiveMacro-N** artifact at the bottom (you need to be signed in to GitHub), unzip
-   it and install the `.apk` on the phone.
+Development builds: every push to `main` also builds the APK with GitHub Actions (**Actions** tab →
+latest green **Build APK** run → **LiveMacro-N** artifact; you need to be signed in to GitHub).
 
 Every build is signed with the same key (`app/livemacro.keystore`), so new versions install as
 updates and your saved macros are kept.
