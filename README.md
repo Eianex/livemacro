@@ -1,10 +1,41 @@
+<div align="center">
+
 # LiveMacro
 
-An Android macro recorder that records your touches **while the game still responds to them**.
-Put your finger on a piece and drag it, and the piece moves under your finger as usual. LiveMacro
-captures the whole path with its exact timing, then replays it whenever you want.
+**Record your touches while the game still responds to them, then replay them exactly.**
 
-No root, no computer after setup. It runs through [Shizuku](https://shizuku.rikka.app/).
+No root · No PC after setup · Multi-touch · Exact timing · Timeline editor · Screen-off playback
+
+![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
+![Root not required](https://img.shields.io/badge/root-not%20required-blue)
+![Powered by Shizuku](https://img.shields.io/badge/powered%20by-Shizuku-7E57C2)
+![Kotlin](https://img.shields.io/badge/Kotlin-100%25-7F52FF?logo=kotlin&logoColor=white)
+
+</div>
+
+---
+
+LiveMacro is an Android macro recorder. Put your finger on a piece and drag it: the piece moves
+under your finger as usual, and LiveMacro captures the whole path with its exact timing. Replay
+it once, in a loop, faster or slower, or with the screen switched off for hours.
+
+It gets the rights it needs from [Shizuku](https://shizuku.rikka.app/), a free app that lends
+apps the same permissions as `adb shell`. **You don't need root**, and after a one-time setup you
+don't need a computer either.
+
+## Contents
+
+- [Why it works where overlay recorders don't](#why-it-works-where-overlay-recorders-dont)
+- [Do I need root?](#do-i-need-root)
+- [Setup, step by step](#setup-step-by-step)
+- [If your phone is rooted](#if-your-phone-is-rooted)
+- [Getting the APK](#getting-the-apk)
+- [Recommendations](#recommendations)
+- [Everyday use](#everyday-use)
+- [Screen-off mode](#screen-off-mode) · [Timeline editor](#timeline-editor) ·
+  [Text editor](#editing-a-macro-as-text) · [Export and import](#export-share-and-import)
+- [Troubleshooting](#troubleshooting)
+- [Building from source](#building-from-source)
 
 ## Why it works where overlay recorders don't
 
@@ -20,34 +51,131 @@ same way `adb shell input` does, with the original timing.
 Positions are stored as fractions of the touch panel, not pixels. Changing the screen resolution
 (FHD+/QHD+) or rotating the phone doesn't shift them.
 
-## Building (no Android Studio)
+## Do I need root?
+
+**No.** LiveMacro needs two things an ordinary app can't do: read the touchscreen's raw events and
+inject touches. Android allows both for the `shell` user (what `adb shell` runs as). Shizuku
+starts a small service with those shell rights, from the phone itself over *Wireless
+debugging*, and LiveMacro asks Shizuku for them.
+
+| | Without root (most people) | With root |
+|---|---|---|
+| Developer options + Wireless debugging | needed | not needed |
+| One-time pairing code | needed | not needed |
+| Wi-Fi when starting Shizuku | needed (any network or hotspot) | not needed |
+| After every reboot | open Shizuku → **Start** | starts by itself on boot |
+| Android 10 | needs a computer after every reboot | works from the phone |
+
+## Setup, step by step
+
+You do this once. It takes about five minutes.
+
+### 1. Install Shizuku
+
+Get it from [Google Play](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api)
+or [GitHub](https://github.com/RikkaApps/Shizuku/releases). It is free and open source.
+
+### 2. Turn on Developer options
+
+Settings → **About phone** → (on Samsung: **Software information**) → tap **Build number** seven
+times. Enter your PIN if asked. A message says *"You are now a developer"*.
+
+### 3. Pair Shizuku with Wireless debugging (first time only)
+
+1. Connect to any Wi-Fi network (a hotspot from another phone works too).
+2. Open **Shizuku** → *Start via Wireless debugging* → **Pairing**. Shizuku shows a notification
+   that waits for a code.
+3. Go to Settings → **Developer options** → **Wireless debugging**, switch it on, then tap
+   **Pair device with pairing code**. A six-digit code appears.
+4. Type that code into **Shizuku's notification** (pull the notification shade down; it has a
+   reply field). Split-screen helps here, but the notification is enough.
+5. Shizuku says *pairing successful*. You never do this again on this phone.
+
+### 4. Start Shizuku
+
+Back in Shizuku, tap **Start** under *Start via Wireless debugging*. After a few seconds the top
+of Shizuku says **Shizuku is running**.
+
+### 5. Install LiveMacro
+
+Download the APK (see [Getting the APK](#getting-the-apk)), open it and allow installing from
+your browser or file manager when Android asks.
+
+### 6. Allow LiveMacro in Shizuku
+
+Open LiveMacro and tap **Allow** when Shizuku asks. LiveMacro then grants itself *display over
+other apps* and the notification permission through Shizuku, so you don't have to dig through
+settings.
+
+### 7. Run the self-test
+
+Tap **Test** next to *Touchscreen*. Touch the screen: the **red dot** (what LiveMacro records)
+should sit inside the **blue ring** (what Android sees). Then tap **Record test**, draw a few
+strokes and tap **Stop**. The drawing is replayed in **green** on top of the blue. If green
+covers blue, everything works on your phone.
+
+### 8. Optional: add the Quick Settings tile
+
+Pull down Quick Settings, tap the pencil and drag the **LiveMacro** tile in. It toggles the
+floating controls from anywhere.
+
+### After a reboot
+
+Shizuku stops when the phone restarts. Open Shizuku and tap **Start** (step 4). No pairing, no
+computer. You need Wi-Fi only for that moment; once Shizuku runs, it keeps working offline until
+the next restart. If you forget, LiveMacro's bubble buttons look dimmed, and tapping ● or ▶
+takes you straight to Shizuku.
+
+### Android 10
+
+Wireless debugging only exists from Android 11. On Android 10, start Shizuku from a computer with
+a USB cable instead: Shizuku → *Start via connected computer* shows the single `adb` command to
+run. This is needed after every restart; everything else works the same.
+
+## If your phone is rooted
+
+Root is never required, but it makes setup shorter. In Shizuku, use **Start (for rooted
+devices)** and grant Shizuku root when your root manager (Magisk, KernelSU, APatch…) asks. Then:
+
+- **Skip steps 2, 3 and 4** (Developer options, pairing and Wireless debugging). Do steps 1, 5, 6
+  and 7 as above.
+- **Skip the reboot routine**: with root, Shizuku starts by itself when the phone boots, so
+  LiveMacro is ready without opening Shizuku.
+- **No Wi-Fi needed**, and **Android 10 needs no computer**.
+
+LiveMacro itself works the same either way; it only talks to Shizuku. Use the Shizuku app (not
+another Shizuku-compatible module) so that LiveMacro can find it.
+
+## Recommendations
+
+- **Run the self-test after installing** and after any big system update. It tells you in ten
+  seconds whether recording and replay line up on your phone.
+- **Lock the screen rotation** before recording and keep the game in the same orientation when
+  replaying. Positions are stored as fractions of the screen, so resolution changes don't matter,
+  but the orientation does.
+- **Record short, clean pieces** and join them with **Insert macro…** in the timeline editor.
+  Fixing a 20-second piece is easier than re-recording a 5-minute run.
+- **Use pause (❚❚) instead of stopping** when you need to set something up mid-recording; the
+  paused time is cut out.
+- **Keep your hands off the screen during replay.** Your touches still reach the game and mix
+  with the replayed ones; stop with ■ first.
+- **Turn off battery optimisation** for Shizuku and LiveMacro (Settings → Apps → *Battery* →
+  *Unrestricted*) for long loops, so the system doesn't stop them.
+- **Long sessions**: use [screen-off mode](#screen-off-mode) and keep the phone on a charger.
+- **Back up with Export all** now and then. Uninstalling the app deletes its macros.
+- **Use it fairly.** Some online games forbid automation in their terms of service. You are
+  responsible for where you use macros.
+
+## Getting the APK
 
 Every push to `main` builds the APK with GitHub Actions:
 
-1. Push this repo to GitHub.
-2. Open the repo's **Actions** tab, then the latest **Build APK** run.
-3. Download the **LiveMacro-N** artifact (a zip), unzip it and install the `.apk` on the phone.
-
-You can also start a build by hand: Actions → Build APK → **Run workflow**.
+1. Open the repo's **Actions** tab, then the latest green **Build APK** run.
+2. Download the **LiveMacro-N** artifact at the bottom (you need to be signed in to GitHub), unzip
+   it and install the `.apk` on the phone.
 
 Every build is signed with the same key (`app/livemacro.keystore`), so new versions install as
 updates and your saved macros are kept.
-
-## One-time setup on the phone
-
-1. **Install Shizuku** from the Play Store or [shizuku.rikka.app](https://shizuku.rikka.app/download/).
-2. **Turn on Developer options**: Settings → About phone → Software information → tap
-   *Build number* 7 times.
-3. **Start Shizuku**: open Shizuku and follow *Start via Wireless debugging*. The first time,
-   it asks you to pair using the code shown under Settings → Developer options →
-   Wireless debugging → *Pair device with pairing code*. Pairing happens once.
-4. **Install LiveMacro**, open it, and tap **Allow** when it asks for Shizuku. LiveMacro then
-   grants its own "display over other apps" and notification permissions through Shizuku.
-5. Tap **Test** next to *Touchscreen*. Touch the screen: the red dot (what LiveMacro records)
-   should sit inside the blue ring (what Android sees). Then tap **Record test**, draw a few
-   strokes and tap **Stop**. The drawing is replayed in green on top of the blue. If green covers
-   blue, everything works on your phone.
-6. Optional: pull down Quick Settings, tap the pencil and add the **LiveMacro** tile.
 
 ## Everyday use
 
@@ -165,27 +293,14 @@ durations for the lists, and is rebuilt from the files if it's missing.
 Other apps can't see this folder, and uninstalling the app deletes it. Use **Export all** for
 backups. Updating LiveMacro keeps your macros.
 
-## Android versions
-
-LiveMacro runs on Android 10 and newer (Galaxy S9/S9+ up to current phones like the S24 Ultra).
-
-On **Android 10** one step is different: wireless debugging only exists from Android 11, so
-Shizuku can't start itself from the phone. Start it from a computer with a USB cable instead
-(Shizuku → *Start via connected computer* shows the command). This is needed once after every
-restart of the phone; everything else works the same.
-
-## After restarting the phone
-
-Shizuku stops when the phone restarts. Open Shizuku and tap **Start**. That's all; no computer
-is involved. Wireless debugging needs a Wi-Fi connection at that moment (any network, including
-another phone's hotspot). Once Shizuku is running it keeps working without Wi-Fi until the next
-restart.
-
-If you forget, the bubble's buttons look dimmed, and tapping ● or ▶ takes you to Shizuku.
-
 ## Troubleshooting
 
-- **"Shizuku isn't running"**: open Shizuku and tap Start (see above).
+- **"Shizuku isn't running"**: open Shizuku and tap Start ([after a reboot](#after-a-reboot)).
+- **Shizuku's Start fails or pairing never finishes**: make sure you are on Wi-Fi, switch
+  Wireless debugging off and on, and pair again. Some phones turn Wireless debugging off when
+  the Wi-Fi network changes.
+- **The Shizuku permission dialog never appears**: in Shizuku → *Authorized applications*, switch
+  LiveMacro on.
 - **Touchscreen shows a problem**: the message under *Touchscreen* says what failed. Stop and
   start Shizuku, then reopen LiveMacro.
 - **Replay lands in the wrong place**: make sure the screen is rotated the same way as when you
@@ -220,5 +335,9 @@ app/src/test/  unit tests: parsing, recording and pause, model, file formats, te
 docs/TICKETS.md  what is built and what could come next
 ```
 
-To build locally instead: JDK 17 and Gradle 8.11, then `gradle :app:assembleRelease`
-(needs an Android SDK path in `local.properties`).
+## Building from source
+
+No Android Studio needed: fork the repo and every push to `main` builds the APK in GitHub Actions
+(Actions → Build APK → **Run workflow** to start one by hand). To build locally: JDK 17 and
+Gradle 8.11, then `gradle :app:assembleRelease` (needs an Android SDK path in
+`local.properties`).
