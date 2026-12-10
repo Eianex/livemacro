@@ -101,6 +101,9 @@ object MacroStore {
         return addDoc(MacroDoc.fromMacro(name, System.currentTimeMillis(), rotation, macro, thumbnail))
     }
 
+    /** A name nobody uses yet, based on [base]. */
+    fun freeName(base: String): String = synchronized(this) { uniqueName(base) }
+
     fun rename(id: String, name: String) = saveDoc(id, readDoc(id).with(name = name))
 
     fun duplicate(id: String): MacroInfo {
@@ -228,9 +231,19 @@ object Prefs {
         get() = sp.getString("selected", null)
         set(v) = sp.edit().putString("selected", v).apply()
 
+    /** How playback repeats: 1 = once, N > 1 = N times, 0 = loop until stopped. */
+    var repeat: Int
+        get() = sp.getInt("repeat", if (sp.getBoolean("loop", false)) 0 else 1)
+        set(v) = sp.edit().putInt("repeat", v.coerceAtLeast(0)).apply()
+
+    /** The count used when "N×" is chosen (kept while switching to Once or Loop). */
+    var repeatCount: Int
+        get() = sp.getInt("repeatCount", 3)
+        set(v) = sp.edit().putInt("repeatCount", v.coerceIn(2, 9999)).apply()
+
     var loop: Boolean
-        get() = sp.getBoolean("loop", false)
-        set(v) = sp.edit().putBoolean("loop", v).apply()
+        get() = repeat == 0
+        set(v) { repeat = if (v) 0 else 1 }
 
     var speed: Float
         get() = sp.getFloat("speed", 1f)

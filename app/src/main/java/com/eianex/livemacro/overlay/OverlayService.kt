@@ -99,6 +99,12 @@ class OverlayService : Service() {
     private lateinit var recBtn: ImageView
     private lateinit var playBtn: ImageView
     private lateinit var moreBtn: ImageView
+    private lateinit var undoBtn: ImageView
+    private lateinit var undoMarks: UndoMarks
+
+    /** Gestures recorded so far (polled from the service while recording). */
+    private var recordedGestures = 0
+    private var undoBusyUntil = 0L
     private lateinit var label: TextView
 
     private var panel: View? = null
@@ -106,6 +112,7 @@ class OverlayService : Service() {
     private var mode = Mode.IDLE
     private var modeSince = 0L
     private var loopIndex = 0
+    private var playingLoopsForever = false
     private var recordRotation = 0
     private var recordedMs = 0L // Recording time before the current stretch (pauses excluded).
     private var recordingSince = 0L
@@ -142,7 +149,17 @@ class OverlayService : Service() {
     private val backendListener: () -> Unit = { onBackendChanged() }
 
     private val ticker = object : Runnable {
+        private var lastPoll = 0L
         override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            if ((mode == Mode.RECORDING || mode == Mode.PAUSED) && now - lastPoll >= 1000) {
+                lastPoll = now
+                val svc = Backend.service
+                if (svc != null) Backend.io.execute {
+                    val n = runCatching { svc.recordedGestures() }.getOrNull()
+                    if (n != null) Backend.ui { recordedGestures = n }
+                }
+            }
             updateLabel()
             if (mode == Mode.RECORDING || mode == Mode.PAUSED || mode == Mode.PLAYING) handler.postDelayed(this, 250)
         }
@@ -231,6 +248,11 @@ class OverlayService : Service() {
         recBtn = iconButton(R.drawable.ic_record, "Record") { onRecordTap() }
         playBtn = iconButton(R.drawable.ic_play, "Play") { onPlayTap() }
         moreBtn = iconButton(R.drawable.ic_more, "Macros and options") { togglePanel() }
+        undoBtn = iconButton(R.drawable.ic_undo, "Undo the last gesture") { onUndoTap() }.apply {
+            visibility = View.GONE
+            setColorFilter(RED)
+        }
+        undoMarks = UndoMarks(this, wm)
         label = TextView(this).apply {
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
@@ -241,6 +263,7 @@ class OverlayService : Service() {
         }
         bubble.addView(recBtn)
         bubble.addView(playBtn)
+        bubble.addView(undoBtn)
         bubble.addView(moreBtn)
         bubble.addView(label)
 
@@ -353,6 +376,7 @@ class OverlayService : Service() {
         val r = excludeRect()
         recordRotation = ScreenInfo.current(this).rotation
         recordedMs = 0
+        recordedGestures = 0
         recordingSince = SystemClock.elapsedRealtime()
         pendingThumbnail = null
         setMode(Mode.RECORDING)
@@ -384,6 +408,65 @@ class OverlayService : Service() {
         recordingSince = SystemClock.elapsedRealtime()
         setMode(Mode.RECORDING)
         Backend.io.execute { runCatching { svc.resumeRecording() } }
+    }
+
+    /**
+     * ↶ while paused: removes the last recorded gesture. A tap is shown as a red ✕ (not tapped
+     * again); a drag is drawn in red and performed backwards, so the game undoes it too.
+     * Can be pressed again and again.
+     */
+    private fun onUndoTap() {
+        if (mode != Mode.PAUSED) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < undoBusyUntil) return // The previous reverse drag is still running.
+        val svc = Backend.service ?: return
+        val s = ScreenInfo.current(this)
+        undoBusyUntil = now + 400
+        Backend.io.execute {
+            val result = runCatching { svc.undoLastGesture(s.width, s.height, s.rotation) }
+            Backend.ui {
+                val b = result.getOrElse {
+                    toast("Can't undo: ${it.message}")
+                    return@ui
+                }
+                recordedGestures = b.getInt("remaining")
+                val kind = b.getString("kind") ?: "none"
+                if (kind == "none") {
+                    toast("Nothing left to undo")
+                    updateLabel()
+                    return@ui
+                }
+                val ts = b.getLongArray("t") ?: LongArray(0)
+                val ids = b.getIntArray("id") ?: IntArray(0)
+                val xs = b.getFloatArray("x") ?: FloatArray(0)
+                val ys = b.getFloatArray("y") ?: FloatArray(0)
+                val p = FloatArray(2)
+                if (kind == "tap") {
+                    if (xs.isNotEmpty()) {
+                        Geometry.toScreen(xs[0], ys[0], s.rotation, s.width, s.height, p)
+                        undoMarks.showTap(p[0], p[1])
+                    }
+                } else {
+                    val tracks = ids.distinct().map { id ->
+                        val idx = ids.indices.filter { ids[it] == id }
+                        val tx = FloatArray(idx.size)
+                        val ty = FloatArray(idx.size)
+                        idx.forEachIndexed { k, i ->
+                            Geometry.toScreen(xs[i], ys[i], s.rotation, s.width, s.height, p)
+                            tx[k] = p[0]
+                            ty[k] = p[1]
+                        }
+                        UndoMarks.Track(LongArray(idx.size) { ts[idx[it]] }, tx, ty)
+                    }
+                    val dur = b.getLong("durationMs")
+                    // The service starts the reverse drag 0.4 s after the undo tap.
+                    undoMarks.showDrag(tracks, dur, 400)
+                    undoBusyUntil = SystemClock.elapsedRealtime() + 400 + dur + 150
+                }
+                toast(if (kind == "tap") "Tap undone" else "Drag undone (dragged back)")
+                updateLabel()
+            }
+        }
     }
 
     private fun stopRecording() {
@@ -445,7 +528,7 @@ class OverlayService : Service() {
         }
         closePanel()
         val s = ScreenInfo.current(this)
-        val loops = if (Prefs.loop) 0 else 1
+        val loops = Prefs.repeat // 1 once, N times, 0 until stopped.
         val speed = Prefs.speed
         val generation = ++playbackGeneration
         val listener = object : IPlaybackListener.Stub() {
@@ -466,9 +549,13 @@ class OverlayService : Service() {
             }
         }
         loopIndex = 0
+        playingLoopsForever = false
         setMode(Mode.PLAYING)
         if (Prefs.screenOffWhilePlaying) turnScreenOff(byPlayback = true)
         Backend.io.execute {
+            // A combination whose last step loops forever: show ↻ instead of k/N.
+            val forever = runCatching { MacroStore.readDoc(macro.id).loopsForever }.getOrDefault(false)
+            Backend.ui { if (generation == playbackGeneration) playingLoopsForever = forever }
             try {
                 ParcelFileDescriptor.open(MacroStore.file(macro.id), ParcelFileDescriptor.MODE_READ_ONLY).use {
                     svc.startPlayback(it, s.width, s.height, s.rotation, speed, loops, listener)
@@ -576,6 +663,12 @@ class OverlayService : Service() {
         mode = m
         modeSince = SystemClock.elapsedRealtime()
         render()
+        // The undo button changes the bubble's size: keep it on screen and out of the recording.
+        bubble.post {
+            clamp()
+            applyLayout()
+            if (mode == Mode.RECORDING || mode == Mode.PAUSED) pushExcludeRect()
+        }
         handler.removeCallbacks(ticker)
         if (m == Mode.RECORDING || m == Mode.PAUSED || m == Mode.PLAYING) handler.post(ticker)
         updateNotification()
@@ -584,6 +677,7 @@ class OverlayService : Service() {
     private fun render() {
         val ready = Backend.service != null
         val idleAlpha = if (ready) 1f else 0.45f
+        undoBtn.visibility = if (mode == Mode.PAUSED) View.VISIBLE else View.GONE
         when (mode) {
             Mode.IDLE -> {
                 recBtn.setImageResource(R.drawable.ic_record)
@@ -632,16 +726,21 @@ class OverlayService : Service() {
             Mode.RECORDING -> {
                 label.setTextColor(RED)
                 val ms = recordedMs + SystemClock.elapsedRealtime() - recordingSince
-                label.text = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
+                label.text = "%d:%02d·%d".format(ms / 60000, ms / 1000 % 60, recordedGestures)
             }
             Mode.PAUSED -> {
                 label.setTextColor(AMBER)
                 // Blink, so a paused recording is hard to miss.
-                label.text = if (SystemClock.elapsedRealtime() / 500 % 2 == 0L) "paused" else ""
+                label.text = if (SystemClock.elapsedRealtime() / 500 % 2 == 0L) "paused" else "$recordedGestures ↶"
             }
             Mode.PLAYING -> {
                 label.setTextColor(GREEN)
-                label.text = if (Prefs.loop) "↻$loopIndex" else clock
+                val rep = Prefs.repeat
+                label.text = when {
+                    rep == 0 || playingLoopsForever -> "↻$loopIndex"
+                    rep > 1 -> "$loopIndex/$rep"
+                    else -> clock
+                }
             }
             Mode.SAVING -> {
                 label.setTextColor(DIM)
@@ -652,7 +751,11 @@ class OverlayService : Service() {
                 val speed = Prefs.speed
                 val parts = ArrayList<String>()
                 if (speed != 1f) parts.add(speedLabel(speed))
-                if (Prefs.loop) parts.add("↻")
+                when (val rep = Prefs.repeat) {
+                    0 -> parts.add("↻")
+                    1 -> Unit
+                    else -> parts.add("${rep}×")
+                }
                 label.text = parts.joinToString(" ")
             }
         }
@@ -704,9 +807,19 @@ class OverlayService : Service() {
         }
 
         root.addView(divider())
-        root.addView(optionRow("Repeat", segmented(listOf("Once" to false, "Loop" to true), Prefs.loop) {
-            Prefs.loop = it
+        val count = Prefs.repeatCount
+        root.addView(optionRow("Repeat", segmented(listOf("Once" to 1, "$count×" to count, "Loop" to 0), Prefs.repeat) {
+            Prefs.repeat = it
             updateLabel()
+        }))
+        root.addView(optionRow("Times for N×", stepper(count) { n ->
+            Prefs.repeatCount = n
+            if (Prefs.repeat > 1) Prefs.repeat = n
+            updateLabel()
+            // Rebuild so the N× chip shows the new number.
+            closePanel()
+            panelClosedAt = 0
+            openPanel()
         }))
         root.addView(optionRow("Speed", segmented(listOf("½×" to 0.5f, "1×" to 1f, "2×" to 2f), Prefs.speed) {
             Prefs.speed = it
@@ -715,6 +828,15 @@ class OverlayService : Service() {
         root.addView(optionRow("Screen while playing", segmented(listOf("On" to false, "Off" to true), Prefs.screenOffWhilePlaying) {
             Prefs.screenOffWhilePlaying = it
         }))
+        root.addView(wideButton("Combine macros…") {
+            closePanel()
+            openApp(MainActivity.ACTION_COMBINE)
+        })
+        root.addView(wideButton("Split selected macro…") {
+            closePanel()
+            openApp(MainActivity.ACTION_SPLIT)
+        })
+        root.addView(divider())
         root.addView(wideButton("Turn screen off") { turnScreenOff() })
         root.addView(text("Volume Up twice lights it again.", 12f, DIM).apply {
             gravity = Gravity.CENTER
@@ -975,10 +1097,41 @@ class OverlayService : Service() {
 
     // ---- Helpers ----
 
-    private fun openApp() {
+    private fun openApp(action: String? = null) {
         runCatching {
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (action != null) i.setAction(action).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(i)
         }
+    }
+
+    /** − N + for the repeat count. */
+    private fun stepper(value: Int, onChange: (Int) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun chip(s: String, delta: Int) = text(s, 16f, WHITE).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            minWidth = dp(36)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(0x2EFFFFFF)
+            }
+            setOnClickListener {
+                val step = if (value >= 20) 5 else 1
+                onChange((value + delta * step).coerceIn(2, 9999))
+            }
+        }
+        row.addView(chip("−", -1))
+        row.addView(text("$value", 14f, WHITE).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(40)
+        })
+        row.addView(chip("+", 1))
+        return row
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

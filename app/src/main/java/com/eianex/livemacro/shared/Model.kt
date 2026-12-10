@@ -142,7 +142,7 @@ object Gestures {
      * Merges gestures (in any order, possibly overlapping) into the single multi-finger touch
      * stream that playback injects. Overlapping gestures get distinct finger slots.
      */
-    fun merge(gestures: List<Gesture>, endUs: Long): Macro {
+    fun merge(gestures: List<Gesture>, endUs: Long, loopFromUs: Long = -1L): Macro {
         val order = gestures.indices.sortedBy { gestures[it].startUs }
 
         val slotMaps = arrayOfNulls<Map<Int, Int>>(gestures.size)
@@ -192,7 +192,7 @@ object Gestures {
             frames.add(frame)
             last = frame
         }
-        return Macro(max(endUs, frames.lastOrNull()?.tUs ?: 0L), frames)
+        return Macro(max(endUs, frames.lastOrNull()?.tUs ?: 0L), frames, loopFromUs)
     }
 }
 
@@ -209,12 +209,19 @@ class MacroDoc(
     gestures: List<Gesture>,
     /** JPEG of the screen when recording started, for the editor's phone preview. */
     val thumbnail: ByteArray?,
+    /**
+     * -1, or where the "loop forever" part starts: playback plays the whole macro once and then
+     * repeats only [loopFromUs]..end until stopped (a combination whose last step loops forever).
+     */
+    val loopFromUs: Long = -1L,
 ) {
     val gestures: List<Gesture> = gestures.sortedBy { it.startUs }
 
     val durationUs: Long get() = max(endUs, gestures.maxOfOrNull { it.endUs } ?: 0L)
 
-    fun toMacro(): Macro = Gestures.merge(gestures, endUs)
+    fun toMacro(): Macro = Gestures.merge(gestures, endUs, loopFromUs)
+
+    val loopsForever: Boolean get() = loopFromUs in 0 until durationUs
 
     fun with(
         name: String = this.name,
@@ -223,17 +230,18 @@ class MacroDoc(
         gestures: List<Gesture> = this.gestures,
         thumbnail: ByteArray? = this.thumbnail,
         created: Long = this.created,
-    ) = MacroDoc(name, created, rotation, endUs, gestures, thumbnail)
+        loopFromUs: Long = this.loopFromUs,
+    ) = MacroDoc(name, created, rotation, endUs, gestures, thumbnail, loopFromUs)
 
-    fun toEntry() = ArchiveEntry(name, created, rotation, MacroFormat.bodyBytes(endUs, gestures), thumbnail)
+    fun toEntry() = ArchiveEntry(name, created, rotation, MacroFormat.bodyBytes(endUs, gestures, loopFromUs), thumbnail)
 
     companion object {
         fun fromMacro(name: String, created: Long, rotation: Int, macro: Macro, thumbnail: ByteArray?) =
             MacroDoc(name, created, rotation, macro.durationUs, Gestures.split(macro.frames), thumbnail)
 
         fun fromEntry(e: ArchiveEntry): MacroDoc {
-            val (end, gestures) = MacroFormat.readBody(e.data)
-            return MacroDoc(e.name, e.created, e.rotation, end, gestures, e.thumbnail)
+            val b = MacroFormat.readBodyFull(e.data)
+            return MacroDoc(e.name, e.created, e.rotation, b.endUs, b.gestures, e.thumbnail, b.loopFromUs)
         }
     }
 }

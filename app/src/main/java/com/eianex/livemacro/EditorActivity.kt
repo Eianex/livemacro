@@ -106,7 +106,7 @@ class EditorActivity : AppCompatActivity() {
             val text = try {
                 val d = MacroStore.readDoc(id)
                 doc = d
-                MacroText.format(d.gestures, d.endUs, d.rotation)
+                MacroText.format(d.gestures, d.endUs, d.rotation, d.loopFromUs)
             } catch (e: Exception) {
                 null.also { runOnUiThread { toast("Couldn't open the macro: ${e.message}") } }
             }
@@ -156,7 +156,7 @@ class EditorActivity : AppCompatActivity() {
             val base = doc ?: return
             val copy = base.with(
                 name = "${info.name} (edited)", rotation = parsed.rotation, endUs = parsed.endUs,
-                gestures = parsed.gestures, created = System.currentTimeMillis(),
+                gestures = parsed.gestures, created = System.currentTimeMillis(), loopFromUs = parsed.loopFromUs,
             )
             info = MacroStore.addDoc(copy)
             doc = copy.with(name = info.name)
@@ -165,7 +165,7 @@ class EditorActivity : AppCompatActivity() {
             toast("Saved as ${info.name} · ${describe(info)}")
         } else {
             val base = doc ?: return
-            val updated = base.with(rotation = parsed.rotation, endUs = parsed.endUs, gestures = parsed.gestures)
+            val updated = base.with(rotation = parsed.rotation, endUs = parsed.endUs, gestures = parsed.gestures, loopFromUs = parsed.loopFromUs)
             MacroStore.saveDoc(info.id, updated)
             doc = updated
             info = MacroStore.get(info.id) ?: info
@@ -180,7 +180,7 @@ class EditorActivity : AppCompatActivity() {
     private fun showRotation(rotation: Int) {
         val parsed = parse() ?: return
         val pos = editor.selectionStart
-        editor.setText(MacroText.format(parsed.gestures, parsed.endUs, rotation))
+        editor.setText(MacroText.format(parsed.gestures, parsed.endUs, rotation, parsed.loopFromUs))
         editor.setSelection(pos.coerceIn(0, editor.text.length))
     }
 

@@ -4,7 +4,7 @@
 
 **Record your touches while the game still responds to them, then replay them exactly.**
 
-No root · No PC after setup · Multi-touch · Exact timing · Timeline editor · Screen-off playback
+No root · No PC after setup · Multi-touch · Exact timing · Undo while recording · Chain, merge and split macros · Timeline editor · Screen-off playback
 
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![Root not required](https://img.shields.io/badge/root-not%20required-blue)
@@ -33,6 +33,7 @@ don't need a computer either.
 - [Getting the APK](#getting-the-apk)
 - [Recommendations](#recommendations)
 - [Everyday use](#everyday-use)
+- [Undo while recording](#undo-while-recording) · [Combine, merge and split](#combine-merge-and-split-macros)
 - [Screen-off mode](#screen-off-mode) · [Timeline editor](#timeline-editor) ·
   [Text editor](#editing-a-macro-as-text) · [Export and import](#export-share-and-import)
 - [Troubleshooting](#troubleshooting)
@@ -185,17 +186,58 @@ updates and your saved macros are kept.
 3. Play normally. Drag, hold, use two fingers, whatever you need.
 4. Need a break? Tap **❚❚**. The bubble turns amber and blinks "paused"; nothing you do is
    recorded. Tap **▶** to continue. The paused time is cut out, so the macro continues as if
-   you never stopped.
+   you never stopped. While paused, **↶** undoes the last gestures (see below).
 5. Tap **■**. The macro is saved and selected. Touches on the bubble itself (moving it, pause,
    stop) are left out automatically.
 6. Tap **▶** to replay. Tap **■** to stop early.
 
-The **⋯** button opens a small menu: pick which macro ▶ plays, switch between *Once* and *Loop*,
-set the speed (½×, 1×, 2×), open the app, or hide the bubble. Drag the bubble anywhere; it snaps
+While recording, the bubble shows the time and how many gestures you have recorded (`0:12·5`).
+
+The **⋯** button opens a small menu: pick which macro ▶ plays, choose **Repeat** (*Once*, *N×*
+with − / + to set N, or *Loop* until stopped), set the speed (½×, 1×, 2×), **Combine macros…**,
+**Split selected macro…**, turn the screen off, open the app, or hide the bubble. While playing
+N times the bubble counts `2/5`; looping it shows `↻3`. Drag the bubble anywhere; it snaps
 to the nearest edge. Rename and delete macros in the app.
 
 Timing is kept exactly, including pauses between gestures and the pause before you tapped ■,
 so loops keep the rhythm you recorded.
+
+## Undo while recording
+
+Made a mistake? Tap **❚❚**, then **↶** (it appears in red under the pause button while paused).
+
+- An undone **tap** shows a red ✕ where it was. It is **not** tapped again.
+- An undone **drag** (or multi-finger gesture) is drawn in red and **performed backwards** —
+  end to start, with the same timing and holding — so the piece you moved goes back where it
+  was in the game too.
+- Tap ↶ again to go further back, as many times as you like. The bubble shows how many
+  gestures are left.
+- Tap **▶** to continue recording. Time goes back to where the undone gesture started, so the
+  next gesture follows the previous one as if the mistake never happened.
+
+## Combine, merge and split macros
+
+The results are new macros; the originals are kept. Every gesture stays a separate piece, so
+you can still edit the result in the timeline editor.
+
+**Chain (one after another).** Bubble ⋯ → *Combine macros…* (or **Combine** next to *Macros*
+in the app) → *One after another*. Add macros step by step; for each one choose **Once**,
+**Several times…** (any number) or **Loop forever**. A loop-forever step ends the chain: the
+macro plays everything before it once, then repeats that step until you stop it. *↶ Remove
+last step* fixes a wrong pick; *✔ Save* creates the chain and selects it.
+
+**Merge (at the same time).** *Combine macros…* → *At the same time*: tick two or more macros
+and they become one macro whose gestures all play together (overlapping touches become
+multi-finger touches, up to 16 fingers).
+
+**Split.** A macro's ⋮ → *Split in two…* (or bubble ⋯ → *Split selected macro…*) lists every gap
+between gestures; pick one and you get *Name (part 1)* and *Name (part 2)*. In the timeline
+editor, ⋮ → *Split here into two macros* splits at the playhead. Chaining part 1 and part 2
+gives back the original exactly.
+
+**Loop forever from a point.** In the timeline editor, ⋮ → *Loop forever from here*: the macro
+plays once from the start, then repeats from the playhead to the end until stopped (*Remove
+loop-forever point* undoes it). In the text editor this is the `loopfrom 8.0` line.
 
 ## Screen-off mode
 

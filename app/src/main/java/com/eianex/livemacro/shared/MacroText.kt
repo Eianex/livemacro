@@ -7,8 +7,8 @@ import kotlin.math.roundToLong
 class MacroTextException(val line: Int, message: String) : Exception(message)
 
 /** Result of parsing: separate gestures, the loop end and the rotation positions were written in. */
-class ParsedMacro(val gestures: List<Gesture>, val endUs: Long, val rotation: Int) {
-    val macro: Macro get() = Gestures.merge(gestures, endUs)
+class ParsedMacro(val gestures: List<Gesture>, val endUs: Long, val rotation: Int, val loopFromUs: Long = -1L) {
+    val macro: Macro get() = Gestures.merge(gestures, endUs, loopFromUs)
 }
 
 /**
@@ -42,16 +42,20 @@ object MacroText {
         |# "rotation" says (0 = upright, 90 = turned left, 270 = turned right).
         |# To view another rotation use the menu; editing the number moves every gesture.
         |# "end" is when a loop starts over.
+        |# "loopfrom 8.0" (optional): play everything once, then repeat only from 8.0 s to
+        |# the end, forever. Delete the line to repeat the whole macro again.
         |
         |""".trimMargin()
 
     // ---- Gestures -> text ----
 
-    fun format(gestures: List<Gesture>, endUs: Long, rotation: Int): String {
+    fun format(gestures: List<Gesture>, endUs: Long, rotation: Int, loopFromUs: Long = -1L): String {
         val sb = StringBuilder(HEADER)
         sb.append('\n')
         sb.append("rotation ").append(rotation * 90).append('\n')
-        sb.append("end ").append(seconds(endUs)).append("\n\n")
+        sb.append("end ").append(seconds(endUs)).append('\n')
+        if (loopFromUs >= 0) sb.append("loopfrom ").append(seconds(loopFromUs)).append('\n')
+        sb.append('\n')
         for (g in gestures.sortedBy { it.startUs }) {
             formatGesture(sb, g, rotation)
             sb.append('\n')
@@ -59,7 +63,7 @@ object MacroText {
         return sb.toString()
     }
 
-    fun format(m: Macro, rotation: Int): String = format(Gestures.split(m.frames), m.durationUs, rotation)
+    fun format(m: Macro, rotation: Int): String = format(Gestures.split(m.frames), m.durationUs, rotation, m.loopFromUs)
 
     private fun formatGesture(sb: StringBuilder, g: Gesture, rotation: Int) {
         val p = FloatArray(2)
@@ -114,6 +118,7 @@ object MacroText {
     fun parse(text: String): ParsedMacro {
         var rotation = 0
         var endUs = 0L
+        var loopFromUs = -1L
         val raws = ArrayList<RawGesture>()
         text.lineSequence().forEachIndexed { index, rawLine ->
             val lineNo = index + 1
@@ -134,6 +139,10 @@ object MacroText {
                 "end" -> {
                     if (t.size != 2) throw MacroTextException(lineNo, "Write the end as: end 12.5")
                     endUs = time(t[1], lineNo)
+                }
+                "loopfrom" -> {
+                    if (t.size != 2) throw MacroTextException(lineNo, "Write it as: loopfrom 8.0")
+                    loopFromUs = time(t[1], lineNo)
                 }
                 else -> raws.add(parseGesture(t, lineNo))
             }
@@ -159,7 +168,7 @@ object MacroText {
         } catch (e: TooManyFingersException) {
             throw MacroTextException(raws[e.gestureIndex].line, e.message ?: "Too many fingers")
         }
-        return ParsedMacro(gestures, endUs, rotation)
+        return ParsedMacro(gestures, endUs, rotation, loopFromUs)
     }
 
     private fun parseGesture(t: List<String>, line: Int): RawGesture {

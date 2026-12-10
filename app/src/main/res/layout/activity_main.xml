@@ -169,10 +169,34 @@
                 android:text="@string/loop_label"
                 android:textAppearance="?attr/textAppearanceBodyLarge" />
 
-            <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/loopSwitch"
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/repeatGroup"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
+                android:layout_height="wrap_content"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/repeatOnce"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Once" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/repeatCount"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="3×" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/repeatLoop"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="↻" />
+            </com.google.android.material.button.MaterialButtonToggleGroup>
         </LinearLayout>
 
         <LinearLayout
@@ -234,6 +258,13 @@
                 android:layout_weight="1"
                 android:text="@string/macros"
                 android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/combineButton"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/combine_label" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/importButton"

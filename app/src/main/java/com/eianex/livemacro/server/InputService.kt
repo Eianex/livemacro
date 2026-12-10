@@ -7,6 +7,9 @@ import com.eianex.livemacro.IInputService
 import com.eianex.livemacro.IPlaybackListener
 import com.eianex.livemacro.IScreenListener
 import com.eianex.livemacro.ITouchListener
+import com.eianex.livemacro.shared.Frame
+import com.eianex.livemacro.shared.Gesture
+import com.eianex.livemacro.shared.Gestures
 import com.eianex.livemacro.shared.MacroFormat
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -189,6 +192,51 @@ class InputService : IInputService.Stub() {
 
     override fun forgetScreenOff() {
         screenOff.disable("sleep", restore = false)
+    }
+
+    override fun undoLastGesture(width: Int, height: Int, rotation: Int): Bundle = guard {
+        val rec = synchronized(lock) { recorder } ?: throw IllegalStateException("Not recording")
+        val g = rec.undoLast()
+        val b = Bundle()
+        b.putInt("remaining", rec.gestureCount())
+        if (g == null) {
+            b.putString("kind", "none")
+            return@guard b
+        }
+        b.putString("kind", g.kind.name.lowercase())
+        b.putLong("durationMs", g.durationUs / 1000)
+        val back = reversed(g)
+        val ts = ArrayList<Long>()
+        val ids = ArrayList<Int>()
+        val xs = ArrayList<Float>()
+        val ys = ArrayList<Float>()
+        for (f in back.samples) for (i in 0 until f.size) {
+            ts.add(f.tUs / 1000); ids.add(f.ids[i]); xs.add(f.xs[i]); ys.add(f.ys[i])
+        }
+        b.putLongArray("t", ts.toLongArray())
+        b.putIntArray("id", ids.toIntArray())
+        b.putFloatArray("x", xs.toFloatArray())
+        b.putFloatArray("y", ys.toFloatArray())
+        if (g.kind != Gesture.Kind.TAP) {
+            // Drag it back for real: the game follows, just like it followed the original.
+            Injector.check()
+            val macro = Gestures.merge(listOf(back), back.durationUs)
+            Player(macro, width, height, rotation, 1f, 1, null) { }.start()
+        }
+        b
+    }
+
+    override fun recordedGestures(): Int = synchronized(lock) { recorder }?.gestureCount() ?: 0
+
+    /** The same gesture played from its end to its start, with the same timing. */
+    private fun reversed(g: Gesture): Gesture {
+        val s = g.samples
+        val d = g.durationUs
+        val out = ArrayList<Frame>(s.size)
+        // Sample i holds during [t_i, t_i+1); backwards it holds during [d - t_i+1, d - t_i).
+        for (i in s.size - 2 downTo 0) if (s[i].size > 0) out.add(s[i].at(d - s[i + 1].tUs))
+        out.add(Frame.empty(d))
+        return Gesture.of(0L, out) ?: g
     }
 
     private fun device(): TouchDevice = synchronized(lock) {

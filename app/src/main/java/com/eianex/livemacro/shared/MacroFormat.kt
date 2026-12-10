@@ -37,9 +37,17 @@ class Frame(
 
 /**
  * A macro as one merged touch stream, ready to replay. [durationUs] includes any idle time
- * after the last gesture, so loops keep their rhythm.
+ * after the last gesture, so loops keep their rhythm. [loopFromUs] >= 0 means: play everything
+ * once, then repeat only the part from [loopFromUs] to the end, forever (a combined macro whose
+ * last step loops forever). -1 = repeat the whole macro as the Repeat setting says.
  */
-class Macro(@JvmField val durationUs: Long, @JvmField val frames: List<Frame>) {
+class Macro(
+    @JvmField val durationUs: Long,
+    @JvmField val frames: List<Frame>,
+    @JvmField val loopFromUs: Long = -1L,
+) {
+    val loopsForever: Boolean get() = loopFromUs in 0 until durationUs
+
     /** A gesture is everything between the first finger going down and the last one lifting. */
     val gestures: Int
         get() {
@@ -83,7 +91,7 @@ object MacroFormat {
 
     // ---- LMC2: gestures ----
 
-    fun bodyBytes(endUs: Long, gestures: List<Gesture>): ByteArray {
+    fun bodyBytes(endUs: Long, gestures: List<Gesture>, loopFromUs: Long = -1L): ByteArray {
         val bytes = ByteArrayOutputStream()
         val d = DataOutputStream(BufferedOutputStream(bytes))
         d.writeInt(GESTURES_MAGIC)
@@ -95,8 +103,21 @@ object MacroFormat {
             d.writeInt(g.samples.size)
             for (f in g.samples) writeFrame(d, f)
         }
+        // Optional trailer (added in 1.1): the loop-forever point. Older readers ignore it.
+        if (loopFromUs >= 0) d.writeLong(loopFromUs)
         d.flush()
         return bytes.toByteArray()
+    }
+
+    /** A stored body with everything in it. */
+    class Body(val endUs: Long, val gestures: List<Gesture>, val loopFromUs: Long)
+
+    fun readBodyFull(data: ByteArray): Body {
+        val d = DataInputStream(ByteArrayInputStream(data))
+        if (d.readInt() != GESTURES_MAGIC) throw IOException("Unknown macro data")
+        val (end, gestures) = readGesturesAfterMagic(d)
+        val loopFrom = if (d.available() >= 8) d.readLong() else -1L
+        return Body(end, gestures, loopFrom)
     }
 
     /** Reads a stored body: loop end and gestures. */
@@ -116,8 +137,8 @@ object MacroFormat {
             FRAMES_MAGIC -> readFramesAfterMagic(d)
             MacroArchive.MAGIC -> {
                 val entry = MacroArchive.readAfterMagic(d).firstOrNull() ?: throw IOException("The file has no macros")
-                val (end, g) = readBody(entry.data)
-                Gestures.merge(g, end)
+                val b = readBodyFull(entry.data)
+                Gestures.merge(b.gestures, b.endUs, b.loopFromUs)
             }
             else -> throw IOException("Not a LiveMacro file")
         }

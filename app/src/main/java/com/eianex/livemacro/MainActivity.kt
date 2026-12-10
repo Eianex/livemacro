@@ -29,7 +29,6 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.materialswitch.MaterialSwitch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,6 +36,11 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
+    companion object {
+        const val ACTION_COMBINE = "com.eianex.livemacro.COMBINE"
+        const val ACTION_SPLIT = "com.eianex.livemacro.SPLIT"
+    }
+
     private lateinit var statusDot: View
     private lateinit var statusTitle: TextView
     private lateinit var statusDetail: TextView
@@ -100,9 +104,8 @@ class MainActivity : AppCompatActivity() {
             export(MacroStore.all().map { it.id }, "LiveMacro backup $day")
         }
 
-        val loop = findViewById<MaterialSwitch>(R.id.loopSwitch)
-        loop.isChecked = Prefs.loop
-        loop.setOnCheckedChangeListener { _, checked -> Prefs.loop = checked }
+        setUpRepeat()
+        findViewById<MaterialButton>(R.id.combineButton).setOnClickListener { MacroTools.combine(this) }
 
         val speed = findViewById<MaterialButtonToggleGroup>(R.id.speedGroup)
         speed.check(
@@ -124,6 +127,46 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) handleIncoming(intent)
     }
 
+    /** Repeat: Once, N× (tap again to change N) or ↻ until stopped. Shared with the bubble. */
+    private fun setUpRepeat() {
+        val group = findViewById<MaterialButtonToggleGroup>(R.id.repeatGroup)
+        val count = findViewById<MaterialButton>(R.id.repeatCount)
+        fun sync() {
+            count.text = "${Prefs.repeatCount}×"
+            group.check(
+                when (Prefs.repeat) {
+                    1 -> R.id.repeatOnce
+                    0 -> R.id.repeatLoop
+                    else -> R.id.repeatCount
+                }
+            )
+        }
+        sync()
+        group.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            Prefs.repeat = when (id) {
+                R.id.repeatOnce -> 1
+                R.id.repeatLoop -> 0
+                else -> Prefs.repeatCount
+            }
+        }
+        // Tapping N× (also when it's already chosen) asks how many times.
+        count.setOnClickListener {
+            MacroTools.askNumber(this, "Play how many times?", Prefs.repeatCount) { n ->
+                if (n == 1) {
+                    Prefs.repeat = 1
+                } else {
+                    Prefs.repeatCount = n
+                    Prefs.repeat = n
+                }
+                sync()
+            }
+        }
+        repeatSync = ::sync
+    }
+
+    private var repeatSync: (() -> Unit)? = null
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncoming(intent)
@@ -131,6 +174,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        repeatSync?.invoke() // The bubble may have changed it.
         Backend.listeners += refreshAll
         MacroStore.listeners += refreshAll
         OverlayService.listeners += refreshAll
@@ -279,6 +323,8 @@ class MainActivity : AppCompatActivity() {
             menu.add(0, 3, 0, "Edit as text")
             menu.add(0, 1, 1, "Rename")
             menu.add(0, 7, 1, "Duplicate")
+            menu.add(0, 8, 1, "Split in two…")
+            menu.add(0, 9, 1, "Combine with others…")
             menu.add(0, 4, 2, "Export…")
             menu.add(0, 5, 3, "Share…")
             menu.add(0, 2, 4, "Delete")
@@ -292,6 +338,8 @@ class MainActivity : AppCompatActivity() {
                     4 -> export(listOf(m.id), m.name)
                     6 -> openTimeline(m)
                     7 -> duplicate(m)
+                    8 -> MacroTools.split(this@MainActivity, m)
+                    9 -> MacroTools.combine(this@MainActivity)
                     5 -> share(m)
                 }
                 true
@@ -393,6 +441,19 @@ class MainActivity : AppCompatActivity() {
 
     /** A .livemacro file opened from a file manager or shared from another app. */
     private fun handleIncoming(intent: Intent?) {
+        // From the bubble's menu.
+        when (intent?.action) {
+            ACTION_COMBINE -> {
+                setIntent(Intent(this, MainActivity::class.java))
+                MacroTools.combine(this)
+                return
+            }
+            ACTION_SPLIT -> {
+                setIntent(Intent(this, MainActivity::class.java))
+                MacroStore.selected()?.let { MacroTools.split(this, it) }
+                return
+            }
+        }
         val uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> {

@@ -56,4 +56,14 @@ interface IInputService {
     // Leaves screen-off mode without touching the panel: the phone went to sleep normally
     // (power button) and Android itself turns the panel on again when it wakes.
     void forgetScreenOff() = 15;
+
+    // While recording is paused: removes the last recorded gesture. A drag or multi-finger
+    // gesture is also performed backwards (end to start, same timing) so its effect on screen is
+    // undone; a tap is not repeated. width/height/rotation describe the display right now.
+    // Keys: kind ("none", "tap", "drag", "multi"), remaining (gestures left), durationMs, and the
+    // reversed gesture's samples as parallel arrays: t (ms), id, x, y (natural fractions).
+    Bundle undoLastGesture(int width, int height, int rotation) = 16;
+
+    // Gestures recorded so far in the current recording.
+    int recordedGestures() = 17;
 }

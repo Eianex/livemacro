@@ -46,11 +46,14 @@ class Player(
             // Give the tap that started playback time to finish on its own.
             waitUntil(System.nanoTime() + 400_000_000L)
             var i = 0
-            while (!stopped && (loops <= 0 || i < loops)) {
+            // A combination whose last step loops forever: everything once, then that part
+            // again and again until stopped (the Repeat setting doesn't apply).
+            val tail = macro.loopsForever
+            while (!stopped && (tail || loops <= 0 || i < loops)) {
                 i++
                 val index = i
                 call { it.onLoop(index) }
-                playOnce()
+                playOnce(if (tail && i > 1) macro.loopFromUs else 0L)
             }
         } catch (t: Throwable) {
             error = t.message ?: t.toString()
@@ -66,14 +69,16 @@ class Player(
         }
     }
 
-    private fun playOnce() {
+    /** Plays the macro from [fromUs] to its end. */
+    private fun playOnce(fromUs: Long = 0L) {
         val start = System.nanoTime()
         for (f in macro.frames) {
-            if (!waitUntil(start + (f.tUs * 1000 / speed).toLong())) return
+            if (f.tUs < fromUs) continue
+            if (!waitUntil(start + ((f.tUs - fromUs) * 1000 / speed).toLong())) return
             apply(f)
         }
         releaseAll()
-        waitUntil(start + (macro.durationUs * 1000 / speed).toLong())
+        waitUntil(start + ((macro.durationUs - fromUs) * 1000 / speed).toLong())
     }
 
     /** Sleeps until [target] (System.nanoTime), returning false if stopped meanwhile. */

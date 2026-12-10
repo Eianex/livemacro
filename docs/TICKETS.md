@@ -62,6 +62,31 @@ Files: `server/Recorder.kt`, `overlay/OverlayService.kt`.
 When recording starts, Shizuku takes a screenshot (`screencap`), shrunk to a small JPEG and stored
 in the macro. The timeline editor shows it behind the touches. File: `Thumbnails.kt`.
 
+### LM-22 · Undo while paused: Done
+While recording is paused, ↶ removes the last gesture, repeatedly. Undone taps show a red ✕ and
+are not repeated; undone drags are drawn in red and performed backwards (same timing) so the game
+undoes them too. The timeline rewinds to the undone gesture's start. Files: `server/Recorder.kt`
+(`undoLast`), `server/InputService.kt` (`undoLastGesture`), `overlay/UndoMarks.kt`.
+
+### LM-23 · Gesture counter while recording: Done
+The bubble shows `m:ss·N` (N gestures recorded so far).
+
+## Combining macros
+
+### LM-50 · Chain with per-step repeats: Done
+Macros one after another, each once, N times or looping forever (ends the chain). Stored as an
+ordinary macro plus an optional loop-forever point (`loopFromUs`, a backward-compatible trailer
+in the LMC2 body; `loopfrom` line in the text editor). Files: `shared/Combine.kt`, `MacroTools.kt`.
+
+### LM-51 · Merge (layer): Done
+Several macros playing at the same time, merged into one.
+
+### LM-52 · Split: Done
+At a gap between gestures (from the list or the bubble) or at the editor's playhead.
+
+### LM-53 · Repeat N times: Done
+Repeat is Once / N× / Loop in the app and the bubble (− / + for N); the bubble counts `k/N`.
+
 ## Timeline editor
 
 ### LM-30 · Edit button on the selected macro: Done

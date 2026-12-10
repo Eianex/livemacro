@@ -145,6 +145,9 @@ class TimelineActivity : AppCompatActivity() {
         toolbar.menu.add(0, 4, 3, "Save as new macro")
         toolbar.menu.add(0, 5, 4, "Edit as text")
         toolbar.menu.add(0, 6, 5, "Zoom to fit")
+        toolbar.menu.add(0, 7, 6, "Split here into two macros")
+        toolbar.menu.add(0, 8, 7, "Loop forever from here")
+        toolbar.menu.add(0, 9, 8, "Remove loop-forever point")
         toolbar.overflowIcon?.setTint(0xE6FFFFFF.toInt())
         toolbar.setOnMenuItemClickListener {
             when (it.itemId) {
@@ -154,6 +157,15 @@ class TimelineActivity : AppCompatActivity() {
                 4 -> saveAsNew()
                 5 -> openTextEditor()
                 6 -> timeline.fitAll()
+                7 -> model?.let { m -> MacroTools.split(this, m.doc, m.playheadUs) }
+                8 -> model?.let { m ->
+                    m.setLoopFrom(m.playheadUs)
+                    toast("Plays everything once, then repeats from ${clock(m.playheadUs)} until stopped")
+                }
+                9 -> model?.let { m ->
+                    m.setLoopFrom(-1)
+                    toast("The whole macro repeats again")
+                }
             }
             true
         }

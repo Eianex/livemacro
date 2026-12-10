@@ -7,7 +7,8 @@
     <string name="test_title">Touch test</string>
     <string name="tile_hint">Tip: add the LiveMacro tile to Quick Settings to toggle the controls from inside any game.</string>
     <string name="playback">Playback</string>
-    <string name="loop_label">Loop until stopped</string>
+    <string name="loop_label">Repeat</string>
+    <string name="combine_label">Combine</string>
     <string name="speed_label">Speed</string>
     <string name="macros">Macros</string>
     <string name="empty">No macros yet. Show the floating controls, open your game, tap ● and play normally. Tap ■ when you\'re done.</string>

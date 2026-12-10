@@ -72,6 +72,50 @@ class ModelTest {
         assertTrue(m.frames.none { it.size > 0 && it.xs.any { x -> x == 0.65f } })
     }
 
+    @Test
+    fun undoWhilePausedRemovesGesturesAndRewindsTime() {
+        val rec = Recorder { bubble }
+        rec.onFrame(f(1_000_000, Triple(0, 0.5f, 0.5f))) // Gesture 1 at 0 s.
+        rec.onFrame(Frame.empty(1_100_000))
+        rec.onFrame(f(3_000_000, Triple(0, 0.2f, 0.5f))) // Gesture 2 (a drag) at 2 s.
+        rec.onFrame(f(3_200_000, Triple(0, 0.8f, 0.5f)))
+        rec.onFrame(Frame.empty(3_300_000))
+        bubbleTap(rec, 4_000_000) // Pause tap.
+        rec.pause()
+        assertEquals(2, rec.gestureCount())
+        val undone = rec.undoLast()!!
+        assertEquals(Gesture.Kind.DRAG, undone.kind)
+        assertEquals(1, rec.gestureCount())
+        bubbleTap(rec, 20_000_000) // Resume tap.
+        rec.resume()
+        rec.onFrame(f(20_500_000, Triple(0, 0.7f, 0.7f))) // Gesture 3, 0.5 s after resuming.
+        rec.onFrame(Frame.empty(20_550_000))
+        bubbleTap(rec, 21_000_000)
+        val m = rec.finish()
+        assertEquals(2, m.gestures)
+        // The timeline went back to where the undone drag started (2 s), then +0.5 s.
+        assertEquals(2_500_000L, m.frames[2].tUs)
+        assertEquals(3_000_000L, m.durationUs)
+    }
+
+    @Test
+    fun undoEverythingStartsOverAtTheNextTouch() {
+        val rec = Recorder { bubble }
+        rec.onFrame(f(1_000_000, Triple(0, 0.5f, 0.5f)))
+        rec.onFrame(Frame.empty(1_100_000))
+        bubbleTap(rec, 2_000_000)
+        rec.pause()
+        assertEquals(Gesture.Kind.TAP, rec.undoLast()!!.kind)
+        assertEquals(null, rec.undoLast())
+        bubbleTap(rec, 5_000_000)
+        rec.resume()
+        rec.onFrame(f(6_000_000, Triple(0, 0.3f, 0.3f)))
+        rec.onFrame(Frame.empty(6_100_000))
+        val m = rec.finish()
+        assertEquals(1, m.gestures)
+        assertEquals(0L, m.frames[0].tUs)
+    }
+
     // ---- Gestures and documents ----
 
     @Test

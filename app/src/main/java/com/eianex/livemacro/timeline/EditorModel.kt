@@ -80,6 +80,11 @@ class EditorModel(initial: MacroDoc) {
         edit(doc.with(endUs = maxOf(0L, us)))
     }
 
+    /** -1 removes the loop-forever point. */
+    fun setLoopFrom(us: Long) {
+        edit(doc.with(loopFromUs = if (us < 0) -1L else us))
+    }
+
     fun undo() {
         val prev = undoStack.removeLastOrNull() ?: return
         redoStack.addLast(doc)
