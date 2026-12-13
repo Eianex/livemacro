@@ -27,6 +27,15 @@ class Player(
     private var downTime = 0L
     private val tmp = FloatArray(2)
 
+    @Volatile
+    private var paused = false
+
+    /** Time spent paused so far; the macro's clock ([now]) leaves it out. Player thread only. */
+    private var pausedNs = 0L
+
+    /** Fingers on screen when the pause began, pressed again on resume. Player thread only. */
+    private var held: TreeMap<Int, FloatArray>? = null
+
     fun start() {
         Thread({ run() }, "macro-player").apply {
             priority = Thread.MAX_PRIORITY
@@ -39,12 +48,24 @@ class Player(
         stopped = true
     }
 
+    /** Freezes playback where it is: held fingers lift, and [resume] carries on from there. */
+    fun pause() {
+        paused = true
+    }
+
+    fun resume() {
+        paused = false
+    }
+
+    /** The macro's clock: real time minus the time spent paused. */
+    private fun now() = System.nanoTime() - pausedNs
+
     private fun run() {
         var error: String? = null
         try {
             call { it.onStarted() }
             // Give the tap that started playback time to finish on its own.
-            waitUntil(System.nanoTime() + 400_000_000L)
+            waitUntil(now() + 400_000_000L)
             var i = 0
             // A combination whose last step loops forever: everything once, then that part
             // again and again until stopped (the Repeat setting doesn't apply).
@@ -71,7 +92,7 @@ class Player(
 
     /** Plays the macro from [fromUs] to its end. */
     private fun playOnce(fromUs: Long = 0L) {
-        val start = System.nanoTime()
+        val start = now()
         for (f in macro.frames) {
             if (f.tUs < fromUs) continue
             if (!waitUntil(start + ((f.tUs - fromUs) * 1000 / speed).toLong())) return
@@ -81,10 +102,14 @@ class Player(
         waitUntil(start + ((macro.durationUs - fromUs) * 1000 / speed).toLong())
     }
 
-    /** Sleeps until [target] (System.nanoTime), returning false if stopped meanwhile. */
+    /** Sleeps until [target] (on the [now] clock), returning false if stopped meanwhile. */
     private fun waitUntil(target: Long): Boolean {
         while (!stopped) {
-            val remaining = target - System.nanoTime()
+            if (paused) {
+                holdPause()
+                continue
+            }
+            val remaining = target - now()
             if (remaining <= 0) return true
             if (remaining > 2_000_000L) {
                 Thread.sleep(minOf((remaining - 1_000_000L) / 1_000_000L, 50L))
@@ -93,6 +118,18 @@ class Player(
             }
         }
         return false
+    }
+
+    /** Lifts every finger, waits for resume (or stop), then presses held fingers down again. */
+    private fun holdPause() {
+        val began = System.nanoTime()
+        held = sequencer.snapshot()
+        releaseAll()
+        while (paused && !stopped) Thread.sleep(20)
+        pausedNs += System.nanoTime() - began
+        val fingers = held
+        held = null
+        if (!stopped && fingers != null && fingers.isNotEmpty()) sequencer.update(fingers)
     }
 
     private fun apply(f: Frame) {

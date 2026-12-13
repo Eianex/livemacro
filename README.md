@@ -189,7 +189,9 @@ updates and your saved macros are kept.
    you never stopped. While paused, **↶** undoes the last gestures (see below).
 5. Tap **■**. The macro is saved and selected. Touches on the bubble itself (moving it, pause,
    stop) are left out automatically.
-6. Tap **▶** to replay. Tap **■** to stop early.
+6. Tap **▶** to replay. Tap **■** to stop early, or **❚❚** (right under ■) to pause: fingers
+   being held lift, the bubble turns amber, and the phone is yours. Tap **▶** there to carry on
+   exactly where it stopped (a held drag is pressed down again first). Pause as often as you like.
 
 While recording, the bubble shows the time and how many gestures you have recorded (`0:12·5`).
 

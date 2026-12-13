@@ -66,4 +66,10 @@ interface IInputService {
 
     // Gestures recorded so far in the current recording.
     int recordedGestures() = 17;
+
+    // Freezes playback where it is (fingers being held lift) until resumePlayback, which
+    // presses them down again and carries on with the rest of the macro.
+    void pausePlayback() = 18;
+
+    void resumePlayback() = 19;
 }

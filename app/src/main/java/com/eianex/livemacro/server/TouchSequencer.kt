@@ -13,6 +13,10 @@ class TouchSequencer(private val emit: (action: Int, pointers: TreeMap<Int, Floa
 
     val isDown: Boolean get() = down.isNotEmpty()
 
+    /** A copy of the fingers down right now (id → position). */
+    fun snapshot(): TreeMap<Int, FloatArray> =
+        TreeMap<Int, FloatArray>().also { for ((id, p) in down) it[id] = p.copyOf() }
+
     fun update(target: TreeMap<Int, FloatArray>) {
         for (id in down.keys.toList()) {
             if (id !in target) lift(id)

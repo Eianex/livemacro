@@ -138,6 +138,14 @@ class InputService : IInputService.Stub() {
         synchronized(lock) { player?.stop() }
     }
 
+    override fun pausePlayback() {
+        synchronized(lock) { player?.pause() }
+    }
+
+    override fun resumePlayback() {
+        synchronized(lock) { player?.resume() }
+    }
+
     override fun startMonitor(listener: ITouchListener) = guard {
         synchronized(lock) {
             monitor?.stop()

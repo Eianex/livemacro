@@ -91,7 +91,7 @@ class OverlayService : Service() {
         private const val SURFACE = 0xEB1C1C22.toInt()
     }
 
-    private enum class Mode { IDLE, RECORDING, PAUSED, SAVING, PLAYING }
+    private enum class Mode { IDLE, RECORDING, PAUSED, SAVING, PLAYING, PLAY_PAUSED }
 
     private lateinit var wm: WindowManager
     private lateinit var bubble: BubbleLayout
@@ -100,6 +100,7 @@ class OverlayService : Service() {
     private lateinit var playBtn: ImageView
     private lateinit var moreBtn: ImageView
     private lateinit var undoBtn: ImageView
+    private lateinit var playPauseBtn: ImageView
     private lateinit var undoMarks: UndoMarks
 
     /** Gestures recorded so far (polled from the service while recording). */
@@ -113,6 +114,8 @@ class OverlayService : Service() {
     private var modeSince = 0L
     private var loopIndex = 0
     private var playingLoopsForever = false
+    private var playedMs = 0L // Playback time before the current stretch (pauses excluded).
+    private var playingSince = 0L
     private var recordRotation = 0
     private var recordedMs = 0L // Recording time before the current stretch (pauses excluded).
     private var recordingSince = 0L
@@ -161,7 +164,7 @@ class OverlayService : Service() {
                 }
             }
             updateLabel()
-            if (mode == Mode.RECORDING || mode == Mode.PAUSED || mode == Mode.PLAYING) handler.postDelayed(this, 250)
+            if (mode != Mode.IDLE && mode != Mode.SAVING) handler.postDelayed(this, 250)
         }
     }
 
@@ -200,7 +203,9 @@ class OverlayService : Service() {
         val svc = Backend.service
         if (svc != null) {
             if (mode == Mode.RECORDING || mode == Mode.PAUSED) Backend.io.execute { runCatching { svc.cancelRecording() } }
-            if (mode == Mode.PLAYING) Backend.io.execute { runCatching { svc.stopPlayback() } }
+            if (mode == Mode.PLAYING || mode == Mode.PLAY_PAUSED) {
+                Backend.io.execute { runCatching { svc.stopPlayback() } }
+            }
         }
         closePanel()
         if (::bubble.isInitialized && bubble.isAttachedToWindow) runCatching { wm.removeView(bubble) }
@@ -252,6 +257,9 @@ class OverlayService : Service() {
             visibility = View.GONE
             setColorFilter(RED)
         }
+        playPauseBtn = iconButton(R.drawable.ic_pause, "Pause playback") { onPlayPauseTap() }.apply {
+            visibility = View.GONE
+        }
         undoMarks = UndoMarks(this, wm)
         label = TextView(this).apply {
             textSize = 10f
@@ -263,6 +271,7 @@ class OverlayService : Service() {
         }
         bubble.addView(recBtn)
         bubble.addView(playBtn)
+        bubble.addView(playPauseBtn)
         bubble.addView(undoBtn)
         bubble.addView(moreBtn)
         bubble.addView(label)
@@ -513,7 +522,7 @@ class OverlayService : Service() {
     private fun onPlayTap() {
         when (mode) {
             Mode.IDLE -> startPlayback()
-            Mode.PLAYING -> stopPlayback()
+            Mode.PLAYING, Mode.PLAY_PAUSED -> stopPlayback()
             Mode.RECORDING -> pauseRecording()
             Mode.PAUSED -> resumeRecording()
             else -> Unit
@@ -544,12 +553,14 @@ class OverlayService : Service() {
             override fun onFinished(completed: Boolean, error: String?) = Backend.ui {
                 if (generation != playbackGeneration) return@ui
                 if (error != null) toast("Playback stopped: $error")
-                if (mode == Mode.PLAYING) setMode(Mode.IDLE)
+                if (mode == Mode.PLAYING || mode == Mode.PLAY_PAUSED) setMode(Mode.IDLE)
                 if (screenOffByPlayback) turnScreenOn()
             }
         }
         loopIndex = 0
         playingLoopsForever = false
+        playedMs = 0
+        playingSince = SystemClock.elapsedRealtime()
         setMode(Mode.PLAYING)
         if (Prefs.screenOffWhilePlaying) turnScreenOff(byPlayback = true)
         Backend.io.execute {
@@ -566,6 +577,24 @@ class OverlayService : Service() {
                     if (generation == playbackGeneration) setMode(Mode.IDLE)
                 }
             }
+        }
+    }
+
+    /** ❚❚ next to ■ while playing: freezes the macro where it is; ▶ carries on from there. */
+    private fun onPlayPauseTap() {
+        val svc = Backend.service ?: return
+        when (mode) {
+            Mode.PLAYING -> {
+                playedMs += SystemClock.elapsedRealtime() - playingSince
+                setMode(Mode.PLAY_PAUSED)
+                Backend.io.execute { runCatching { svc.pausePlayback() } }
+            }
+            Mode.PLAY_PAUSED -> {
+                playingSince = SystemClock.elapsedRealtime()
+                setMode(Mode.PLAYING)
+                Backend.io.execute { runCatching { svc.resumePlayback() } }
+            }
+            else -> Unit
         }
     }
 
@@ -670,7 +699,7 @@ class OverlayService : Service() {
             if (mode == Mode.RECORDING || mode == Mode.PAUSED) pushExcludeRect()
         }
         handler.removeCallbacks(ticker)
-        if (m == Mode.RECORDING || m == Mode.PAUSED || m == Mode.PLAYING) handler.post(ticker)
+        if (m != Mode.IDLE && m != Mode.SAVING) handler.post(ticker)
         updateNotification()
     }
 
@@ -678,6 +707,8 @@ class OverlayService : Service() {
         val ready = Backend.service != null
         val idleAlpha = if (ready) 1f else 0.45f
         undoBtn.visibility = if (mode == Mode.PAUSED) View.VISIBLE else View.GONE
+        val playing = mode == Mode.PLAYING || mode == Mode.PLAY_PAUSED
+        playPauseBtn.visibility = if (playing) View.VISIBLE else View.GONE
         when (mode) {
             Mode.IDLE -> {
                 recBtn.setImageResource(R.drawable.ic_record)
@@ -713,15 +744,24 @@ class OverlayService : Service() {
                 playBtn.alpha = 1f
                 recBtn.alpha = 0.25f
                 moreBtn.alpha = 0.25f
+                playPauseBtn.setImageResource(R.drawable.ic_pause)
+                playPauseBtn.contentDescription = "Pause playback"
                 bubble.background = bubbleBackground(GREEN)
+            }
+            Mode.PLAY_PAUSED -> {
+                playBtn.setImageResource(R.drawable.ic_stop)
+                playBtn.alpha = 1f
+                recBtn.alpha = 0.25f
+                moreBtn.alpha = 0.25f
+                playPauseBtn.setImageResource(R.drawable.ic_play)
+                playPauseBtn.contentDescription = "Resume playback"
+                bubble.background = bubbleBackground(AMBER)
             }
         }
         updateLabel()
     }
 
     private fun updateLabel() {
-        val elapsed = (SystemClock.elapsedRealtime() - modeSince) / 1000
-        val clock = "%d:%02d".format(elapsed / 60, elapsed % 60)
         when (mode) {
             Mode.RECORDING -> {
                 label.setTextColor(RED)
@@ -736,11 +776,16 @@ class OverlayService : Service() {
             Mode.PLAYING -> {
                 label.setTextColor(GREEN)
                 val rep = Prefs.repeat
+                val ms = playedMs + SystemClock.elapsedRealtime() - playingSince
                 label.text = when {
                     rep == 0 || playingLoopsForever -> "↻$loopIndex"
                     rep > 1 -> "$loopIndex/$rep"
-                    else -> clock
+                    else -> "%d:%02d".format(ms / 60000, ms / 1000 % 60)
                 }
+            }
+            Mode.PLAY_PAUSED -> {
+                label.setTextColor(AMBER)
+                label.text = "paused"
             }
             Mode.SAVING -> {
                 label.setTextColor(DIM)
@@ -1061,6 +1106,7 @@ class OverlayService : Service() {
             Mode.RECORDING -> "Recording. ❚❚ pauses, ■ saves."
             Mode.PAUSED -> "Recording paused. ▶ continues, ■ saves."
             Mode.PLAYING -> "Playing ${MacroStore.selected()?.name ?: "macro"}"
+            Mode.PLAY_PAUSED -> "Playback paused. ▶ continues, ■ stops."
             else -> "Floating controls are on"
         }
 
